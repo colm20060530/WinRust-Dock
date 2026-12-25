@@ -1,0 +1,13 @@
+target/
+/share
+/ripgrep
+/payload/*.exe
+*.log
+.claude/
+CLAUDE.md
+.agent-notes/
+
+/WinRust.exe
+*.key
+*.pfx
+*.sig
