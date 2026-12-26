@@ -49,7 +49,7 @@ pub(super) unsafe fn glow(dc: HDC, key: i32, on: bool, r: RECT, from: u32, to: u
     let tray = (TAPP..TAPP + 100).contains(&key);
     let t = if tray { on as u8 as f32 } else { hv(key, on) };
     let p = if tray && !on { 0.0 } else { press_t(key) };
-    if t > 0.01 || p > 0.0 {
+    if !crate::paint::clear_dock() && (t > 0.01 || p > 0.0) {
         fill(dc, r, mix(mix(from, to, t), pal().accent, 0.5 * p), rad);
     }
 }

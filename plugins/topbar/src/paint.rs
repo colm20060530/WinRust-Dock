@@ -114,9 +114,7 @@ fn over_ink(dst: u32, rgb: u32, coverage: u32) -> u32 {
 }
 
 impl DockInk {
-    fn blend(&self, px: &mut [u32], stride: usize, opacity: u8) {
-        let light = (self.rgb >> 16) * 299 + ((self.rgb >> 8) & 255) * 587 + (self.rgb & 255) * 114 > 127500;
-        let edge = if light { 0 } else { 0xffffff };
+    fn blend(&self, px: &mut [u32], stride: usize) {
         for y in 1..self.h-1 {
             let row = self.y + y as i32;
             if row < 0 || row as usize >= px.len()/stride { continue; }
@@ -125,12 +123,9 @@ impl DockInk {
                 if col < 0 || col as usize >= stride { continue; }
                 let i = y*self.w+x;
                 let a = self.mask[i] as u32;
-                let near = self.mask[i-1].max(self.mask[i+1])
-                    .max(self.mask[i-self.w]).max(self.mask[i+self.w]) as u32;
-                if near | a == 0 { continue; }
+                if a == 0 { continue; }
                 let dst = &mut px[row as usize*stride+col as usize];
-                let rim = near * (255-opacity as u32) * 145 / 65025;
-                *dst = over_ink(over_ink(*dst, edge, rim), self.rgb, a);
+                *dst = over_ink(*dst, self.rgb, a);
             }
         }
     }
@@ -175,16 +170,16 @@ mod transparent_ink {
         assert_eq!(over_ink(0xff123456,0,0),0xff123456);
     }
     #[test]
-    fn rim_stays_local_and_clips() {
+    fn text_has_no_rim_and_clips() {
         let mut ink = DockInk { x:0,y:0,w:5,h:5,rgb:0,mask:vec![0;25] };
         ink.mask[12]=255;
         let mut px=[0;25];
-        ink.blend(&mut px,5,0);
+        ink.blend(&mut px,5);
         assert_eq!(px[12],0xff000000);
-        assert_eq!(px[11],0x91919191);
+        assert_eq!(px[11],0);
         assert_eq!(px[0],0);
         ink.x=-2; ink.y=-2;
-        ink.blend(&mut px,5,0);
+        ink.blend(&mut px,5);
         assert_eq!(px[0],0xff000000);
     }
 }
@@ -317,10 +312,10 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
             let act = b.wins.contains(&fg);
             let att = !act && FLASH.with_borrow(|f| b.wins.iter().any(|w| f.contains(w))); // flashing: lit until it is activated
             let (th, ta, tp) = (hv(i as i32, hot == i as i32), hv(2000 + i as i32, act), press_t(i as i32));
-            if th > 0.01 || ta > 0.01 || tp > 0.0 {
+            if !clear_dock() && (th > 0.01 || ta > 0.01 || tp > 0.0) {
                 fill(dc, r, mix(mix(mix(pal().bg, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), sc(8));
             }
-            if att {
+            if att && !clear_dock() {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8));
             }
             if i == 0 {
@@ -382,7 +377,7 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     }
     let grp = cell(l.sys.0 + sc(lang_slot() + 2), l.sys.1 - l.sys.0 - sc(lang_slot() + 2));
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
-    if tg > 0.01 || pg > 0.0 {
+    if !clear_dock() && (tg > 0.01 || pg > 0.0) {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
     }
     SelectObject(dc, f_bold);
@@ -416,7 +411,7 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     SelectObject(dc, f_bold);
     text(dc, &tm, RECT { left: cb.left, top: cb.top, right: cb.right, bottom: mid + sc(1) }, pal().text, DT_CENTER);
     SelectObject(dc, f_small);
-    text(dc, &dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, mix(pal().dim, pal().text, 0.35), DT_CENTER);
+    text(dc, &dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, if clear_dock() { pal().text } else { mix(pal().dim, pal().text, 0.35) }, DT_CENTER);
 }
 
 pub(super) fn key_of(v: impl std::hash::Hash) -> u64 {
@@ -474,6 +469,10 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
     dc
 }
 
+pub(crate) fn clear_dock() -> bool {
+    dock() && i18n::style::bar_opacity() == 0
+}
+
 pub(super) fn bar_fonts_key(scale: f32, ui: &str, icon: &str, icon_size: u8) -> u64 {
     key_of((scale.to_bits(), ui, icon, icon_size))
 }
@@ -484,7 +483,8 @@ pub(super) unsafe fn bar_fonts() -> [HFONT; 4] {
     let pct = match opt(Opt::FontPct) { 0 => 100, p => p as i32 }; // text only (#240)
     // the Oxid dock sizes its text and its symbols from its own height; the other styles: fixed text, symbols by the setting
     let (kt, kg) = if mac_dock() { mac::side() } else { (1.0, icon_size as f32 / 100.0) };
-    let key = bar_fonts_key(SCALE.get(), ui_face(), winrust_common::style::icon_face(), icon_size) ^ pct as u64 ^ key_of((kt.to_bits(), kg.to_bits()));
+    let transparent = dock() && i18n::style::bar_opacity() < 100;
+    let key = ((transparent as u64) << 63) ^ bar_fonts_key(SCALE.get(), ui_face(), winrust_common::style::icon_face(), icon_size) ^ pct as u64 ^ key_of((kt.to_bits(), kg.to_bits()));
     let [recent, older] = FONTS.get();
     if recent.1 == key {
         return recent.0;
@@ -497,9 +497,10 @@ pub(super) unsafe fn bar_fonts() -> [HFONT; 4] {
         DeleteObject(f);
     });
     let (face, gface) = (wide(ui_face()), wide(winrust_common::style::icon_face()));
-    let font = |f: &[u16], px: f32, wt: i32| CreateFontW(-((px * SCALE.get()).round() as i32).max(1), 0, 0, 0, wt, 0, 0, 0, 1, 0, 0, 5, 0, f.as_ptr());
+    let font = |f: &[u16], px: f32, wt: i32| CreateFontW(-((px * SCALE.get()).round() as i32).max(1), 0, 0, 0, wt, 0, 0, 0, 1, 0, 0, if transparent { 4 } else { 5 }, 0, f.as_ptr());
     let (txt, small) = ((13 * pct / 100) as f32 * kt, (12 * pct / 100) as f32 * kt);
-    let fonts = [font(&face, txt, 400), font(&face, small, 400), font(&gface, (16.0 * kg).round(), 400), font(&face, txt, 600)];
+    let wt = if transparent { 600 } else { 400 };
+    let fonts = [font(&face, txt, wt), font(&face, small, wt), font(&gface, (16.0 * kg).round(), 400), font(&face, txt, 600)];
     FONTS.set([(fonts, key), recent]);
     fonts
 }
@@ -574,8 +575,13 @@ pub(crate) unsafe fn present(hwnd: HWND, wdc: HDC, dc: HDC, bits: *mut u32, bg: 
     if INK_DC.get() == dc {
         INK_DC.set(null_mut());
         INK.with_borrow_mut(|q| {
-            for ink in q.drain(..) { ink.blend(px,cr.right.max(1) as usize,alpha); }
+            for ink in q.drain(..) { ink.blend(px,cr.right.max(1) as usize); }
         });
+    }
+    // Alpha-zero pixels in a layered HWND pass clicks to the desktop.
+    // Keep the lowest possible hit-testable alpha inside the Dock.
+    if dock() && alpha == 0 {
+        for p in px.iter_mut() { if *p >> 24 == 0 { *p = 0x01000000; } }
     }
     let size = SIZE { cx: cr.right, cy: cr.bottom };
     let from = POINT { x: 0, y: 0 };
@@ -677,13 +683,13 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let act = b.wins.contains(&fg);
             let att = !act && FLASH.with_borrow(|f| b.wins.iter().any(|w| f.contains(w))); // flashing: lit until it is activated
             let (th, ta, tp) = (if lifted { 1.0 } else { hv(i as i32, hot == i as i32) }, hv(2000 + i as i32, act), press_t(i as i32));
-            if th > 0.01 || ta > 0.01 || tp > 0.0 {
+            if !clear_dock() && (th > 0.01 || ta > 0.01 || tp > 0.0) {
                 let base = if labeled { mix(pal().bg, pal().text, 0.05) } else { pal().bg };
                 fill(dc, r, mix(mix(mix(base, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), sc(8));
-            } else if labeled {
+            } else if labeled && !clear_dock() {
                 fill(dc, r, mix(pal().bg, pal().text, 0.05), sc(8));
             }
-            if att {
+            if att && !clear_dock() {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8));
             }
             if i == 0 {
@@ -773,7 +779,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     }
     let grp = RECT { left: tb.left + sc(lang_slot() + 2), top, right: tb.right, bottom: bot };
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
-    if tg > 0.01 || pg > 0.0 {
+    if !clear_dock() && (tg > 0.01 || pg > 0.0) {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
     }
     let x = tb.left + sc(lang_slot());
@@ -808,7 +814,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     SelectObject(dc, f_bold);
     text(dc, &tm, RECT { left: cb.left, top: cb.top, right: cb.right, bottom: mid + sc(1) }, pal().text, DT_CENTER);
     SelectObject(dc, f_small);
-    text(dc, &dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, mix(pal().dim, pal().text, 0.35), DT_CENTER);
+    text(dc, &dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, if clear_dock() { pal().text } else { mix(pal().dim, pal().text, 0.35) }, DT_CENTER);
     }
 
     if style().glass() {

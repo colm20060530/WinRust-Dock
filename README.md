@@ -1,6 +1,6 @@
-# WinRust Dock 1.0.1
+# WinRust Dock 1.0.2
 
-透明任务栏的时间、日期、电量与输入法文字改用独立的字形透明度，减少白边和彩边。已安装 1.0 的用户可从原安装器主面板点击「自动更新」。更新后重新登录以加载新版任务栏。
+透明模式下，任务栏的时间、日期、电量和输入法文字改用灰度抗锯齿，去除文字描边与悬停、活动窗口的实色底块。按钮间隙也能响应点击。已安装的用户可从原安装器主面板点击「自动更新」。更新后重新登录以加载新版任务栏。
 
 [下载 Windows x64 安装器](https://github.com/colm20060530/WinRust-Dock/releases/latest/download/WinRust.exe) · [版本记录](https://github.com/colm20060530/WinRust-Dock/releases)
 
