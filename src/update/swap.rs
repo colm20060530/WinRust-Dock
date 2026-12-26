@@ -18,6 +18,19 @@ fn aside(dst: &Path) -> PathBuf {
     with_ext(dst, &format!("old{t}"))
 }
 
+// Antivirus scanners and readers can briefly deny FILE_SHARE_DELETE.
+fn rename_retry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    for attempt in 0..40 {
+        match fs::rename(src, dst) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(50 + 10 * attempt));
+            }
+            result => return result,
+        }
+    }
+    fs::rename(src, dst)
+}
+
 pub(crate) fn swap_all(new: &Path, targets: &[PathBuf]) -> Result<(), String> {
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     for t in targets {
@@ -30,9 +43,9 @@ pub(crate) fn swap_all(new: &Path, targets: &[PathBuf]) -> Result<(), String> {
     let mut done: Vec<(&PathBuf, PathBuf)> = vec![];
     for t in targets {
         let old = aside(t);
-        let moved = fs::rename(t, &old).map_err(|e| err(t, e)).and_then(|_| {
-            fs::rename(with_ext(t, "new"), t).map_err(|e| {
-                let _ = fs::rename(&old, t);
+        let moved = rename_retry(t, &old).map_err(|e| err(t, e)).and_then(|_| {
+            rename_retry(&with_ext(t, "new"), t).map_err(|e| {
+                let _ = rename_retry(&old, t);
                 err(t, e)
             })
         });
@@ -40,7 +53,7 @@ pub(crate) fn swap_all(new: &Path, targets: &[PathBuf]) -> Result<(), String> {
             Ok(()) => done.push((t, old)),
             Err(e) => {
                 for (d, o) in done.iter().rev() {
-                    let _ = fs::rename(o, d);
+                    let _ = rename_retry(o, d);
                 }
                 targets.iter().for_each(|t| drop(fs::remove_file(with_ext(t, "new"))));
                 return Err(e);
@@ -52,6 +65,27 @@ pub(crate) fn swap_all(new: &Path, targets: &[PathBuf]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn retries_when_a_reader_temporarily_denies_rename() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("winrust-reader-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let old = dir.join("launcher.exe");
+        let new = dir.join("release.exe");
+        std::fs::write(&old, b"old").unwrap();
+        std::fs::write(&new, b"new").unwrap();
+        let reader = std::fs::OpenOptions::new().read(true).share_mode(1).open(&old).unwrap();
+        assert_eq!(std::fs::rename(&old, dir.join("locked")).unwrap_err().raw_os_error(), Some(32));
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(450));
+            drop(reader);
+        });
+        super::swap_all(&new, std::slice::from_ref(&old)).unwrap();
+        thread.join().unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"new");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     use super::*;
 
     fn dir(n: &str) -> PathBuf {
