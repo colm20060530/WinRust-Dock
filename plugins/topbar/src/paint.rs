@@ -96,10 +96,105 @@ pub(super) unsafe fn bolt(dc: HDC, r: RECT) {
     g::DeleteObject(brush);
 }
 
+// Keep glyph coverage separate from the disappearing background. DrawText on
+// a white bar otherwise leaves opaque ClearType fringes on the wallpaper.
+struct DockInk {
+    x: i32, y: i32, w: usize, h: usize, rgb: u32, mask: Vec<u8>,
+}
+thread_local! {
+    static INK_DC: Cell<HDC> = const { Cell::new(null_mut()) };
+    static INK: RefCell<Vec<DockInk>> = const { RefCell::new(Vec::new()) };
+}
+
+fn over_ink(dst: u32, rgb: u32, coverage: u32) -> u32 {
+    let channel = |s: u32| ((((rgb >> s) & 255) * coverage
+        + ((dst >> s) & 255) * (255 - coverage) + 127) / 255) << s;
+    let a = coverage + ((dst >> 24) * (255 - coverage) + 127) / 255;
+    (a << 24) | channel(16) | channel(8) | channel(0)
+}
+
+impl DockInk {
+    fn blend(&self, px: &mut [u32], stride: usize, opacity: u8) {
+        let light = (self.rgb >> 16) * 299 + ((self.rgb >> 8) & 255) * 587 + (self.rgb & 255) * 114 > 127500;
+        let edge = if light { 0 } else { 0xffffff };
+        for y in 1..self.h-1 {
+            let row = self.y + y as i32;
+            if row < 0 || row as usize >= px.len()/stride { continue; }
+            for x in 1..self.w-1 {
+                let col = self.x + x as i32;
+                if col < 0 || col as usize >= stride { continue; }
+                let i = y*self.w+x;
+                let a = self.mask[i] as u32;
+                let near = self.mask[i-1].max(self.mask[i+1])
+                    .max(self.mask[i-self.w]).max(self.mask[i+self.w]) as u32;
+                if near | a == 0 { continue; }
+                let dst = &mut px[row as usize*stride+col as usize];
+                let rim = near * (255-opacity as u32) * 145 / 65025;
+                *dst = over_ink(over_ink(*dst, edge, rim), self.rgb, a);
+            }
+        }
+    }
+}
+
+unsafe fn capture_ink(dc: HDC, s: &[u16], r: RECT, color: u32, flags: u32) -> bool {
+    let (w,h) = (r.right-r.left+4,r.bottom-r.top+4);
+    if w <= 4 || h <= 4 || w > 8192 || h > 1024 { return false; }
+    let mem = CreateCompatibleDC(dc);
+    if mem.is_null() { return false; }
+    let (bitmap,bits) = back_buffer(dc,w,h,true);
+    if bits.is_null() { DeleteDC(mem); return false; }
+    let prev = SelectObject(mem,bitmap);
+    let font = GetCurrentObject(dc,OBJ_FONT as u32);
+    let old_font = SelectObject(mem,font);
+    let pixels = std::slice::from_raw_parts_mut(bits,(w*h) as usize);
+    pixels.fill(0);
+    SetBkMode(mem,TRANSPARENT as i32);
+    SetTextColor(mem,0xffffff);
+    let mut box_ = RECT { left:2,top:2,right:w-2,bottom:h-2 };
+    let drawn = DrawTextW(mem,s.as_ptr(),-1,&mut box_,flags);
+    GdiFlush();
+    if drawn != 0 {
+        let mask = pixels.iter().map(|p| (((p>>16 & 255) + 2*(p>>8 & 255) + (p & 255)+2)/4) as u8).collect();
+        let rgb = color.swap_bytes() >> 8;
+        INK.with_borrow_mut(|q| q.push(DockInk { x:r.left-2,y:r.top-2,w:w as usize,h:h as usize,rgb,mask }));
+    }
+    SelectObject(mem,old_font);
+    SelectObject(mem,prev);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
+    drawn != 0
+}
+
+#[cfg(test)]
+mod transparent_ink {
+    use super::*;
+    #[test]
+    fn coverage_uses_premultiplied_alpha() {
+        assert_eq!(over_ink(0,0,128),0x80000000);
+        assert_eq!(over_ink(0,0xffffff,128),0x80808080);
+        assert_eq!(over_ink(0xff123456,0,0),0xff123456);
+    }
+    #[test]
+    fn rim_stays_local_and_clips() {
+        let mut ink = DockInk { x:0,y:0,w:5,h:5,rgb:0,mask:vec![0;25] };
+        ink.mask[12]=255;
+        let mut px=[0;25];
+        ink.blend(&mut px,5,0);
+        assert_eq!(px[12],0xff000000);
+        assert_eq!(px[11],0x91919191);
+        assert_eq!(px[0],0);
+        ink.x=-2; ink.y=-2;
+        ink.blend(&mut px,5,0);
+        assert_eq!(px[0],0xff000000);
+    }
+}
+
 pub(super) unsafe fn text(dc: HDC, s: &str, mut r: RECT, c: u32, flags: u32) {
     SetTextColor(dc, c);
     let w = wide(s);
-    DrawTextW(dc, w.as_ptr(), -1, &mut r, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+    let format = flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+    if INK_DC.get() == dc && capture_ink(dc,&w,r,c,format) { return; }
+    DrawTextW(dc, w.as_ptr(), -1, &mut r, format);
 }
 
 pub(super) unsafe fn icon_of(h: HWND) -> HICON {
@@ -476,6 +571,12 @@ pub(crate) unsafe fn present(hwnd: HWND, wdc: HDC, dc: HDC, bits: *mut u32, bg: 
     GdiFlush();
     let px = std::slice::from_raw_parts_mut(bits, bg.len());
     px.iter_mut().zip(bg).for_each(|(p, &b)| *p = composite_pixel(b, *p, alpha));
+    if INK_DC.get() == dc {
+        INK_DC.set(null_mut());
+        INK.with_borrow_mut(|q| {
+            for ink in q.drain(..) { ink.blend(px,cr.right.max(1) as usize,alpha); }
+        });
+    }
     let size = SIZE { cx: cr.right, cy: cr.bottom };
     let from = POINT { x: 0, y: 0 };
     let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
@@ -519,6 +620,10 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         background(bits, cr.right, h)
     };
     SetBkMode(dc, TRANSPARENT as i32);
+    if !bg.is_empty() && dock() && alpha < 255 {
+        INK.with_borrow_mut(Vec::clear);
+        INK_DC.set(dc);
+    }
     let [f_txt, f_small, f_glyph, f_bold] = bar_fonts();
     let of = SelectObject(dc, f_txt);
 
