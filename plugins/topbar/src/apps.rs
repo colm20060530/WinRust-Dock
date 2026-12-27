@@ -170,6 +170,10 @@ pub(super) unsafe fn lnk_icon_at(lnk: &[u16], px: i32) -> HICON {
 
 /// The target's own icon: SHGetFileInfo on the .lnk adds the shortcut arrow, so that is only the fallback.
 pub(super) unsafe fn lnk_icon(lnk: &[u16], target: &str) -> HICON {
+    if let Some(id) = chat_link_id(lnk, target) {
+        let exact = item_icon(&format!(r"shell:AppsFolder\{id}"), icon_px());
+        if !exact.is_null() { return exact; }
+    }
     // Resolve the file manager from its own icon group, even during a shell cache refresh.
     if target.to_ascii_lowercase().ends_with(r"\rust-explorer\rust-explorer.exe") {
         let mut ic: HICON = null_mut();
@@ -213,8 +217,7 @@ pub(super) unsafe fn lnk_icon(lnk: &[u16], target: &str) -> HICON {
 pub(super) unsafe fn msix_exe_icon(exe: &str) -> HICON {
     let Some((family, _)) = msix_family(exe) else { return null_mut() };
     if let Some(id) = chatgpt_main_id(exe) {
-        let icon = item_icon(&format!(r"shell:AppsFolder\{id}"), icon_px());
-        if !icon.is_null() { return icon; }
+        return item_icon(&format!(r"shell:AppsFolder\{id}"), icon_px());
     }
     let prefix = format!("{family}!");
     let Some(id) = fly::apps_folder().into_iter().map(|a| a.1).find(|id| id.to_lowercase().starts_with(&prefix)) else { return null_mut() };
@@ -414,6 +417,11 @@ pub(super) fn own_app_id(win_aumid: &str, proc_aumid: &str) -> bool {
 /// Apps run by a generic host (Store apps in ApplicationFrameHost, Java games in javaw, scripts in python...) would all
 /// get the host's icon: those keep the window's own icon.
 pub(super) unsafe fn win_icon(w: HWND, aumid: &str) -> HICON {
+    if let Some(exact) = chat_id(aumid) {
+        let icon = app_aumid_icon(exact);
+        if !icon.is_null() { return icon; }
+        return icon_of(w);
+    }
     // A window that names its own icon (PKEY_AppUserModel_RelaunchIconResource, as Explorer's taskbar honours) keeps it:
     // two profiles of one app (Claude Desktop, browser profiles) then look apart, without a pin for each
     let res = win_relaunch_icon(w);
@@ -575,6 +583,9 @@ pub(super) unsafe fn save_pin_order() {
 /// ("", "") when neither is known.
 pub(super) unsafe fn pin_key(lnk: &[u16]) -> (String, String) {
     let target = lnk_target(lnk);
+    if let Some(id) = chat_link_id(lnk, &target) {
+        return (format!("aumid:{}", id.to_ascii_lowercase()), String::new());
+    }
     if !target.is_empty() {
         return (target, lnk_args(lnk).to_lowercase());
     }
@@ -667,10 +678,47 @@ mod tests {
 
 // ChatGPT and Skydive share one executable. Enumeration order is not an app identity.
 pub(super) fn chatgpt_main_id(exe: &str) -> Option<&'static str> {
-    if !exe.ends_with(r"\chatgpt.exe") { return None; }
+    if !exe.rsplit(char::from(92)).next()?.eq_ignore_ascii_case("chatgpt.exe") { return None; }
     let (family, rel) = msix_family(exe)?;
     (family == "openai.codex_2p2nqsd0c76g0" && rel == r"app\chatgpt.exe")
-        .then_some("OpenAI.Codex_2p2nqsd0c76g0!App")
+        .then_some(CHAT_MAIN)
+}
+
+pub(super) const CHAT_MAIN: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
+pub(super) const CHAT_SKY: &str = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
+
+pub(super) fn chat_id(id: &str) -> Option<&'static str> {
+    [CHAT_MAIN, CHAT_SKY].into_iter().find(|v| v.eq_ignore_ascii_case(id))
+}
+
+// Both AppsFolder entries start the very same packaged executable. A
+// process-level ID can be inherited from whichever entry launched first.
+pub(super) fn chat_window_id(exe: &str, window_id: &str, title: &str) -> Option<&'static str> {
+    chatgpt_main_id(exe)?;
+    let title = title.trim().to_ascii_lowercase();
+    if title == "skydive" || title.ends_with(" - skydive") || title.ends_with(" — skydive") {
+        return Some(CHAT_SKY);
+    }
+    if window_id.eq_ignore_ascii_case(CHAT_SKY) && title.is_empty() { return Some(CHAT_SKY); }
+    Some(CHAT_MAIN)
+}
+
+pub(super) fn chat_pin_id(target: &str, id: &str, args: &str, name: &str) -> Option<&'static str> {
+    let args = args.trim().trim_matches('"').to_ascii_lowercase();
+    let shell_id = args.strip_prefix(r"shell:appsfolder\").and_then(chat_id);
+    let known = shell_id.or_else(|| chat_id(id)).or_else(|| chatgpt_main_id(target))?;
+    if let Some(exact) = shell_id { return Some(exact); }
+    let stem = std::path::Path::new(name).file_stem().and_then(|v| v.to_str()).unwrap_or("");
+    if stem.eq_ignore_ascii_case("ChatGPT") { return Some(CHAT_MAIN); }
+    if stem.eq_ignore_ascii_case("Skydive") { return Some(CHAT_SKY); }
+    Some(known)
+}
+
+unsafe fn chat_link_id(lnk: &[u16], target: &str) -> Option<&'static str> {
+    if !target.is_empty() && chatgpt_main_id(target).is_none() && !target.to_ascii_lowercase().ends_with("explorer.exe") {
+        return None;
+    }
+    chat_pin_id(target, &lnk_aumid(lnk), &lnk_args(lnk), &wstr_of(lnk))
 }
 
 #[test]
@@ -678,4 +726,19 @@ fn chatgpt_family_has_a_specific_main_entry() {
     assert_eq!(chatgpt_main_id(r"c:\program files\windowsapps\openai.codex_1.2.3.4_x64__2p2nqsd0c76g0\app\chatgpt.exe"), Some("OpenAI.Codex_2p2nqsd0c76g0!App"));
     assert_eq!(chatgpt_main_id(r"d:\other\chatgpt.exe"), None);
     assert_eq!(chatgpt_main_id(r"c:\program files\windowsapps\openai.codex_1.2.3.4_x64__2p2nqsd0c76g0\app\resources\skydive\skydive.exe"), None);
+}
+
+#[test]
+fn chatgpt_stale_window_and_pin_match_after_upgrade() {
+    let exe = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.12.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+    let pin = chat_pin_id("", CHAT_SKY, "", "ChatGPT.lnk");
+    assert_eq!(pin, Some(CHAT_MAIN));
+    for id in ["", CHAT_SKY, "com.openai.chat", CHAT_MAIN] {
+        assert_eq!(chat_window_id(exe, id, "ChatGPT"), pin);
+    }
+    assert_eq!(chat_pin_id("explorer.exe", "", r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App", "Other.lnk"), pin);
+    assert_eq!(chat_window_id(exe, CHAT_SKY, "Skydive"), Some(CHAT_SKY));
+    assert_eq!(chat_pin_id(exe, CHAT_SKY, "", "Skydive.lnk"), Some(CHAT_SKY));
+    assert_eq!(chat_pin_id("other.exe", "", "", "ChatGPT.lnk"), None);
+    assert_eq!(chat_window_id("other.exe", "", "ChatGPT"), None);
 }

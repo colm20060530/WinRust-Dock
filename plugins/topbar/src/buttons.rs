@@ -82,6 +82,12 @@ pub(super) fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
         let pin = PINS.with_borrow(|p| {
             let mine: Vec<usize> = (0..p.len()).filter(|&i| !p[i].file_manager && !p[i].target.is_empty() && p[i].target == exe).collect();
             let id = unsafe { win_meta(w).0 };
+            if chat_id(&id).is_some() {
+                if let Some(i) = p.iter().position(|pin| !pin.file_manager && pin.aumid == id) {
+                    return Some(i);
+                }
+                return mine.into_iter().find(|&i| p[i].aumid.is_empty() && id.eq_ignore_ascii_case(CHAT_MAIN));
+            }
             if mine.is_empty() {
                 return (0..p.len()).find(|&i| !p[i].file_manager && pin_of_other_exe(&p[i].target, &p[i].args, &p[i].aumid, &exe, &id));
             }
@@ -220,9 +226,11 @@ pub(super) unsafe fn win_meta(w: HWND) -> (String, HICON) {
         return v;
     }
     let mut aumid = win_aumid(w);
-    if aumid.is_empty() && let Some(main) = chatgpt_main_id(&exe_of(w)) {
-        let process_id = proc_aumid(pid);
-        aumid = if process_id.is_empty() { main.to_lowercase() } else { process_id.to_lowercase() };
+    let exe = exe_of(w);
+    if chatgpt_main_id(&exe).is_some() {
+        if let Some(id) = chat_window_id(&exe, &aumid, &win_title(w)) {
+            aumid = id.to_ascii_lowercase();
+        }
     }
     let v = (aumid.clone(), win_icon(w, &aumid));
     META.with_borrow_mut(|m| {

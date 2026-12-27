@@ -131,7 +131,8 @@ pub(super) unsafe fn load_pin_files(files: Vec<PathBuf>, replacement: Option<&st
         let lnk = wide(&f.to_string_lossy());
         let target = lnk_target(&lnk);
         let args = lnk_args(&lnk);
-        let aumid = lnk_aumid(&lnk).to_lowercase();
+        let raw = lnk_aumid(&lnk);
+        let aumid = chat_pin_id(&target, &raw, &args, &f.to_string_lossy()).unwrap_or(&raw).to_lowercase();
         if let Some(rx) = replacement.filter(|rx| file_manager::is_alias(Some(&lnk), &target, &args, &aumid, rx)) {
             if !manager_seen {
                 let target = rx.to_string_lossy().into_owned();
