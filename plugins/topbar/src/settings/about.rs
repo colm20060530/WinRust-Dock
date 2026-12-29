@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) const SECTION: usize = 5;
 
-const CURRENT:&str="1.0.9";
+const CURRENT:&str="1.0.10";
 pub(super) const READY:u32=WM_APP+91;
 #[derive(Clone,Copy,PartialEq,Debug)]
 enum Status { Idle, Checking, Current, New([u32;3]), Failed }

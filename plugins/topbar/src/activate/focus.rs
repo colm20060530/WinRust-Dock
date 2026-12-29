@@ -74,10 +74,14 @@ pub(crate) unsafe fn bring_fast(w: HWND) { switch_to(w, true); }
 
 unsafe fn switch_to(w: HWND, fast: bool) {
     let req_gen = SWITCH_GEN.fetch_add(1, Relaxed) + 1;
-    // Activate a visible target directly on the thread that received the click.
-    if IsIconic(w) == 0 && IsWindowVisible(w) != 0
-        && (GetForegroundWindow() == w || SetForegroundWindow(w) != 0) {
-        return;
+    super::transition::clear();
+    if IsIconic(w) == 0 && IsWindowVisible(w) != 0 {
+        let from = GetForegroundWindow();
+        if from == w { return; }
+        if !fast { super::transition::begin(from, w); }
+        if SetForegroundWindow(w) != 0 { return; }
+        // A refused immediate activation still switches via bring_ex below.
+        // Keep the composition until its timer fires or a newer switch starts.
     }
     let mut pid = 0u32;
     GetWindowThreadProcessId(w, &mut pid);
