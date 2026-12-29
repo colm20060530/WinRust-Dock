@@ -17,13 +17,9 @@ pub enum AutoHide {
 
 static HIDE: CachedU8 = CachedU8::new("autohide.txt", 0);
 
-/// Re-read once a second.
+/// Both Dock themes ignore legacy hide settings.
 pub fn autohide_mode() -> AutoHide {
-    match HIDE.get(|s| s.and_then(|s| s.trim().parse().ok()).unwrap_or(0)) {
-        1 => AutoHide::Always,
-        2 => AutoHide::Smart,
-        _ => AutoHide::Off,
-    }
+    AutoHide::Off
 }
 
 /// The bar may hide, so it reserves no strip of the screen.
@@ -143,14 +139,9 @@ fn saved_side(text: Option<&str>) -> u8 {
     text.map(|s| (Side::parse(s), s.trim())).filter(|(side, s)| side.name().eq_ignore_ascii_case(s)).map_or(0, |(side, _)| side_code(side))
 }
 
-/// The bar's edge (bottom unless %ProgramData%\WinRust\side.txt names another edge). Re-read once a second.
+/// Keep both Dock themes at the bottom even on upgraded profiles.
 pub fn side() -> Side {
-    match SIDE.get(|s| saved_side(s.as_deref())) {
-        1 => Side::Left,
-        2 => Side::Right,
-        3 => Side::Top,
-        _ => Side::Bottom,
-    }
+    Side::Bottom
 }
 
 pub fn try_set_side(s: Side) -> io::Result<()> {
@@ -279,4 +270,10 @@ mod side_tests {
         }
         assert_eq!(saved_side(Some(" Bottom\r\n")), side_code(Side::Bottom));
     }
+}
+
+#[test]
+fn dock_stays_at_bottom() {
+    assert_eq!(side(), Side::Bottom);
+    assert!(!autohide());
 }

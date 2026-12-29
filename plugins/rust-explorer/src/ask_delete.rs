@@ -40,7 +40,7 @@ fn question(paths: &[PathBuf]) -> String {
 pub(super) fn confirm(h: HWND, paths: &[PathBuf]) -> Option<bool> {
     if !on() { return Some(false); }
     let title = t!("Удаление файлов", "Delete File", ar: "حذف الملف", ja: "ファイルの削除", pt: "Excluir arquivo", zh: "删除文件", es: "Eliminar archivo", de: "Datei löschen", fr: "Supprimer le fichier", tr: "Dosyayı sil", tw: "刪除檔案", ko: "파일 삭제", uk: "Видалення файлу");
-    let yes = unsafe { MessageBoxW(h, w(&question(paths)).as_ptr(), w(title).as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) } == IDYES;
+    let yes = crate::dock_dialog::ask(h,title,&question(paths),None).is_some();
     yes.then_some(true)
 }
 

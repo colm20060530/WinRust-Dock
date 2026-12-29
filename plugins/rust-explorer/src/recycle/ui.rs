@@ -141,7 +141,7 @@ pub(super) fn selected() -> Vec<usize> {
 }
 
 pub(super) fn ask(h: HWND, text: &str) -> bool {
-    unsafe { MessageBoxW(h, w(text).as_ptr(), w(title()).as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
+    crate::dock_dialog::ask(h,title(),text,None).is_some()
 }
 
 /// The items at rows `idx`, by their `$I` file: rows move when a scan ends behind a question.

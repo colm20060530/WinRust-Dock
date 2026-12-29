@@ -191,6 +191,33 @@ fn legacy(p: &Path, ext: &str) -> Result<String> {
     slides(&read("PowerPoint Document")?, 0, &mut s);
     Ok(s)
 }
+// Render paths without unpacking or following links. Bound both depth and
+// total output, including archives containing many nearly identical paths.
+fn archive_tree(raw:&str)->String {
+    let mut rows:Vec<_>=raw.lines().take(3000).map(|s|s.replace('\\',"/")).collect();
+    rows.sort_unstable();
+    let mut out=format!("{} 条目录记录{}\n\n",rows.len(),if rows.len()==3000{"（已达到显示上限）"}else{""});
+    let mut prev=Vec::new();
+    for path in &rows {
+        let parts=path.split('/').filter(|s|!s.is_empty()&&*s!=".").take(32).collect::<Vec<_>>();
+        let common=parts.iter().zip(&prev).take_while(|(a,b)|a==b).count();
+        for (idx,part) in parts.iter().enumerate().skip(common){
+            if out.len()>750000 {out.push_str("…");return out}
+            out.push_str(&"    ".repeat(idx));
+            out.push_str(part);
+            if idx+1<parts.len()||path.ends_with('/') {out.push('/')}
+            out.push('\n');
+        }
+        prev=parts;
+    }
+    out
+}
+#[test]
+fn archive_nested_entries(){
+    let s=archive_tree("src/main.rs\nsrc/lib.rs\nres\\files\\a.txt\n");
+    assert!(s.contains("src/\n    lib.rs\n    main.rs"));
+    assert!(s.contains("res/\n    files/\n        a.txt"));
+}
 pub fn read(p: &Path, ext: &str) -> Result<String> {
     let s = match ext {
         "xls" | "xla" | "xlsx" | "xlsm" | "xlsb" | "ods" | "xltx" => sheets(p)?,
@@ -200,7 +227,7 @@ pub fn read(p: &Path, ext: &str) -> Result<String> {
         }
         "zip" | "jar" | "apk" | "cbz" | "whl" | "vsix" | "xpi" => {
             let z = zip::ZipArchive::new(std::fs::File::open(p)?).map_err(Error::other)?;
-            let mut list = format!("{} 项\n\n", z.len());
+            let mut list = String::new();
             for n in z.file_names().take(3000).flatten() {
                 if list.len() > 750000 {
                     break;
@@ -208,10 +235,10 @@ pub fn read(p: &Path, ext: &str) -> Result<String> {
                 list.push_str(&n);
                 list.push('\n');
             }
-            list
+            format!("共 {} 项\n{}",z.len(),archive_tree(&list))
         }
         "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "cab" | "iso" => {
-            crate::jobs::tar_rar::preview(p).map_err(Error::other)?
+            archive_tree(&crate::jobs::tar_rar::preview(p).map_err(Error::other)?)
         }
         _ => {
             let mut b = Vec::new();

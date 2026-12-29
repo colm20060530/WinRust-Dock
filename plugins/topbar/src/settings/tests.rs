@@ -43,7 +43,7 @@ fn a_look_stays_on_over_another_base_theme() {
 fn dock_sections_match_supported_controls() {
     assert_eq!(sections().len(), 6);
     assert_eq!(unsafe { rows(0) }.len(), 2);
-    assert_eq!(unsafe { rows(1) }.len(), 4);
+    assert_eq!(unsafe { rows(1) }.len(), 3);
     assert_eq!(unsafe { rows(2) }.len(), 5);
 }
 

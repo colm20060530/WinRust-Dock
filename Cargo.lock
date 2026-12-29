@@ -2305,7 +2305,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plugin-launcher"
-version = "1.0.8"
+version = "1.0.9"
 dependencies = [
  "ed25519-dalek",
  "embed-resource",
@@ -2555,6 +2555,7 @@ name = "reshell"
 version = "0.1.0"
 dependencies = [
  "embed-resource",
+ "winrust-common",
  "windows-sys 0.61.2",
 ]
 

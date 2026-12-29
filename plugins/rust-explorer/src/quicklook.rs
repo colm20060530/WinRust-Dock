@@ -22,18 +22,14 @@ pub fn open(p: &Path) {
             .is_ok_and(|m| m.is_file() && m.file_attributes() & 0x00441400 == 0)
     {
         if let Some(viewer) = crate::actions::tool("photoview") {
-            if std::process::Command::new(viewer)
-                .arg(p)
-                .arg("--dock-preview")
-                .spawn()
-                .is_ok()
+            if winrust_common::launch::executable_args(&viewer,&[&p.to_string_lossy(),"--dock-preview"])
             {
                 return;
             }
         }
     }
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).arg("--dock-preview").arg(p).spawn();
+        let _ = winrust_common::launch::executable_args(&exe,&["--dock-preview",&p.to_string_lossy()]);
     }
 }
 
@@ -170,15 +166,21 @@ fn worker(p: PathBuf, ext: String, hwnd: usize, tx: mpsc::Sender<Content>, rx: m
             return Err("链接或云端占位文件不自动读取".into());
         }
         if m.is_dir() {
-            return Ok(Some(
-                std::fs::read_dir(&p)
-                    .map_err(|e| e.to_string())?
-                    .take(1500)
-                    .flatten()
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ));
+            let mut lines=Vec::new();
+            let mut total=0u64;
+            for entry in std::fs::read_dir(&p).map_err(|e|e.to_string())?.take(1501) {
+                let Ok(item)=entry else{continue};
+                let directory=item.file_type().is_ok_and(|k|k.is_dir());
+                let size=if directory{String::new()}else{
+                    item.metadata().map(|m|{total=total.saturating_add(m.len());format!("  {} B",m.len())}).unwrap_or_default()
+                };
+                lines.push((!directory,format!("{} {}{}",if directory{"[目录]"}else{"      "},item.file_name().to_string_lossy(),size)));
+            }
+            let truncated=lines.len()>1500;
+            lines.sort();
+            let count=lines.len().min(1500);
+            let list=lines.into_iter().take(1500).map(|(_,line)|line).collect::<Vec<_>>().join("\n");
+            return Ok(Some(format!("文件夹  {}\n{}{} 项    已读取的直属文件合计 {} B\n\n{}",p.display(),if truncated{"仅列出前 "}else{""},count,total,list)));
         }
         if !m.is_file() {
             return Err("此项目不是本地文件".into());
@@ -202,7 +204,7 @@ fn worker(p: PathBuf, ext: String, hwnd: usize, tx: mpsc::Sender<Content>, rx: m
             return Ok(None);
         }
         docs::read(&p, &ext)
-            .map(Some)
+            .map(|text|Some(if crate::jobs::is_archive(&p) {format!("压缩包  {}    {} B\n\n{}",p.display(),m.len(),text)} else {text}))
             .map_err(|e| format!("无法解析此文件，可能已加密或格式不受支持。\n{e}"))
     };
     let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
@@ -217,8 +219,8 @@ pub fn run(p: PathBuf) {
     let ext = p.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     let title = format!("{name}   ·   空格 / Esc 关闭    Ctrl + 滚轮缩放");
     unsafe {
-        let width = 1000.min(GetSystemMetrics(SM_CXSCREEN));
-        let height = 800.min(GetSystemMetrics(SM_CYSCREEN));
+        let width = (GetSystemMetrics(SM_CXSCREEN)*72/100).min(1900);
+        let height = (GetSystemMetrics(SM_CYSCREEN)*78/100).min(1440);
         let inst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null_mut());
         let class = w("WinRustDockPreview");
         let mut icon = LoadIconW(inst, 1 as _);
@@ -252,9 +254,10 @@ pub fn run(p: PathBuf) {
         }
         let mut r = std::mem::zeroed();
         GetClientRect(h, &mut r);
+        let rich = windows_sys::Win32::System::LibraryLoader::LoadLibraryExW(w("Msftedit.dll").as_ptr(), null_mut(), 0x800);
         let child = CreateWindowExW(
-            WS_EX_COMPOSITED,
-            w("EDIT").as_ptr(),
+            0,
+            w(if rich.is_null(){"EDIT"}else{"RICHEDIT50W"}).as_ptr(),
             w("正在读取…").as_ptr(),
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | 0x804 | 0x40 | 0x80,
             0,
@@ -266,6 +269,12 @@ pub fn run(p: PathBuf) {
             inst,
             null_mut(),
         );
+        if child.is_null() {
+            MessageBoxW(h,w("无法创建文本预览控件").as_ptr(),w(&name).as_ptr(),MB_ICONERROR);
+            DestroyWindow(h);
+            return;
+        }
+        SendMessageW(child,0x00c5,4_194_304,0);
         let mut zoom = 19;
         let set_size = |px: i32| {
             let f = CreateFontW(-px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w("Consolas").as_ptr());
@@ -287,7 +296,7 @@ pub fn run(p: PathBuf) {
             SetWindowTextW(child, w("网络路径不自动读取").as_ptr());
         } else if matches!(
             ext.as_str(),
-            "mp3" | "wav" | "m4a" | "aac" | "wma" | "mp4" | "avi" | "wmv" | "mov" | "m4v" | "mkv" | "flac"
+            "mp3" | "wav" | "m4a" | "aac" | "wma" | "mp4" | "avi" | "wmv" | "mov" | "m4v" | "mkv" | "flac" | "webm" | "mpeg" | "mpg" | "ogg" | "opus" | "m2ts" | "3gp"
         ) && p
             .symlink_metadata()
             .is_ok_and(|m| m.is_file() && m.file_attributes() & 0x00441400 == 0)
@@ -324,7 +333,7 @@ pub fn run(p: PathBuf) {
             }
             UpdateWindow(h);
         };
-        if !waiting || SetTimer(h, 107, 160, None) == 0 {
+        if !waiting || SetTimer(h, 107, 32, None) == 0 {
             reveal();
             shown = true;
         }
@@ -351,7 +360,12 @@ pub fn run(p: PathBuf) {
                                 .replace("\r\n", "\n")
                                 .replace('\r', "\n")
                                 .replace('\n', "\r\n");
+                            SendMessageW(child, WM_SETREDRAW,0,0);
                             SetWindowTextW(child, w(&text).as_ptr());
+                            SendMessageW(child,0x00b1,0,0);
+                            SendMessageW(child,WM_SETREDRAW,1,0);
+                            InvalidateRect(child,null_mut(),1);
+                            UpdateWindow(child);
                             if shown {
                                 SetFocus(child);
                             }

@@ -44,6 +44,7 @@ fn reg(args: &[&str]) -> Option<String> {
 
 
 fn main() {
+    if winrust_common::launch::dock_handoff() { return (); }
     let a: Vec<String> = winrust_common::launch::args().skip(1).collect();
     let code = match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => { if !bootstrap() { run_shell(); } 0 }

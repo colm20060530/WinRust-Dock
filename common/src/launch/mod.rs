@@ -36,7 +36,7 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 /// `std::env::args`, but a name with half a surrogate pair (NTFS allows it) does not end the program: that half becomes U+FFFD.
 pub fn args() -> impl Iterator<Item = String> {
-    std::env::args_os().map(|a| a.to_string_lossy().into_owned())
+    std::env::args_os().filter(|a|a!="--dock-uac").map(|a| a.to_string_lossy().into_owned())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -281,6 +281,33 @@ pub fn url(target: &str) -> bool {
 }
 
 /// `ShellExecuteW("open", file, args)`: true when the shell started it.
+pub const DOCK_INSTALL_KEY:&str=r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WinRust";
+pub fn dock_admin_mode()->bool{
+    crate::reg::get_dword(DOCK_INSTALL_KEY,"DockAdmin")==Some(1)
+}
+
+/// Request Windows consent for this installed component only. The original
+/// process exits on cancel. Preview workers never need access to the shell token.
+pub fn dock_handoff()->bool{
+    if crate::proc::elevated() || !dock_admin_mode(){return false}
+    let Ok(p)=std::env::current_exe() else{return false};
+    if p.parent().and_then(Path::parent)!=Some(Path::new(&program_files_dir())){return false}
+    if std::env::args_os().skip(1).any(|a|a=="--dock-preview"){return false}
+    if std::env::args_os().last().is_some_and(|a|a=="--dock-uac"){return false}
+    let mut params=args().skip(1).map(|a|paths::quoted_arg(&a)).collect::<Vec<_>>();
+    params.push("--dock-uac".into());
+    let wide=|s:&str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    unsafe{
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW,WindowsAndMessaging::{MessageBoxW,SW_SHOWNORMAL,MB_ICONWARNING}};
+        let rc=ShellExecuteW(std::ptr::null_mut(),wide("runas").as_ptr(),wide(&p.to_string_lossy()).as_ptr(),
+            wide(&params.join(" ")).as_ptr(),std::ptr::null(),SW_SHOWNORMAL) as isize;
+        if rc<=32 && std::io::Error::last_os_error().raw_os_error()!=Some(1223){
+            MessageBoxW(std::ptr::null_mut(),wide("Windows 未授予管理员权限。请检查账户权限或在安装器中关闭管理员模式。").as_ptr(),wide("WinRust Dock").as_ptr(),MB_ICONWARNING);
+        }
+    }
+    true
+}
+
 fn shell_execute_args(file: &str, args: &str) -> bool {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL};

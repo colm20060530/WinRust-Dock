@@ -126,6 +126,11 @@ unsafe fn bring_ex(w: HWND, fast: bool, epoch: u64) {
     if IsWindow(w) == 0 || !latest() {
         return;
     }
+    // A visible window does not need a restore or a second activation.
+    if IsIconic(w) == 0 && IsWindowVisible(w) != 0 && latest()
+        && (GetForegroundWindow() == w || SetForegroundWindow(w) != 0) {
+        return;
+    }
     if IsHungAppWindow(w) != 0 {
         let _no_transitions = (IsIconic(w) != 0).then(|| winrust_common::fg::NoTransitions::new(w));
         if IsIconic(w) != 0 {

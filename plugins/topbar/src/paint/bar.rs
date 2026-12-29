@@ -102,6 +102,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let att = !act && flash_phase() && flashing_in(&b.wins); // flashing: blinks until it is activated (#129)
             let (th, ta, tp) = (if lifted { 1.0 } else { hv(i as i32, hot == i as i32) }, hv(2000 + i as i32, act), press_t(i as i32));
             let th = if i == 0 { 0.0 } else { th };
+            let tp = if i == 0 { 0.0 } else { tp };
             if dock() && !win98 {
                 let a = if att { 65 } else { ((43.0 * th + 18.0 * tp).max(12.0 * ta)) as u32 };
                 crate::bubble::tile(RECT { left: x-sc(1), right: x+bw+sc(1), top: sc(2), bottom: h-sc(2) }, a, sc(11));

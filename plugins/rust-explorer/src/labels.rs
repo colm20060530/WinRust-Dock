@@ -84,7 +84,7 @@ fn of(folder: &Path) -> Option<usize> {
 }
 
 /// The colour to paint for a folder.
-pub(crate) fn color(folder: &Path) -> Option<u32> { of(folder).map(|i| COLORS[i].1) }
+pub(crate) fn color(folder: &Path) -> Option<u32> { group(folder).or_else(||of(folder)).map(|i| COLORS[i].1) }
 
 pub(crate) fn folders() -> Vec<PathBuf> { LABELS.with_borrow(|v| v.iter().map(|l| l.1.clone()).collect()) }
 
@@ -100,15 +100,43 @@ fn set(folder: &Path, color: Option<usize>) -> std::io::Result<()> {
     fs::rename(&temp, &file) // readers see either the complete old list or the complete new one
 }
 
-/// "Favorites" in the left pane is folded: a marker file, kept across restarts.
-fn folded_marker() -> PathBuf { file().with_file_name("folder-labels-folded.txt") }
-pub(crate) fn folded() -> bool { folded_marker().exists() }
-pub(crate) fn flip_folded() {
-    flip_marker(&folded_marker());
-    ui::nav_refresh();
+thread_local! {static OPEN: std::cell::Cell<u8> = const {std::cell::Cell::new(0)};}
+pub(crate) fn group(p:&Path)->Option<usize>{
+    p.to_str()?.strip_prefix("::dock-color-")?.parse::<usize>().ok().filter(|&i|i<COLORS.len())
+}
+fn names()->PathBuf{file().with_file_name("dock-label-names.txt")}
+fn display(i:usize)->String{
+    named(i,&fs::read_to_string(names()).unwrap_or_default())
+}
+fn named(i:usize, all:&str)->String{
+    all.lines().nth(i).map(str::trim)
+        .filter(|s|!s.is_empty()).unwrap_or_else(||color_name(i)).to_owned()
+}
+pub(crate) fn groups()->impl Iterator<Item=(PathBuf,String,bool,Vec<PathBuf>)>{
+    let all=fs::read_to_string(names()).unwrap_or_default();
+    (0..COLORS.len()).map(move |i|{
+        let items=LABELS.with_borrow(|v|v.iter().filter(|l|l.0==i).map(|l|l.1.clone()).collect::<Vec<_>>());
+        let expanded=OPEN.get()&(1<<i)!=0;
+        (format!("::dock-color-{i}").into(),format!("{}  ({})",named(i,&all),items.len()),expanded,items)
+    })
+}
+pub(crate) fn toggle(i:usize){OPEN.set(OPEN.get()^(1<<i));}
+pub(crate) fn rename(h:HWND,i:usize){
+    let Some(name)=crate::dock_dialog::ask(h,"重命名颜色标签",&format!("{} · 留空恢复原名",color_name(i)),Some(display(i))) else{return};
+    let save=||->std::io::Result<()>{
+        let _guard=pins::EditLock::acquire()?;
+        let p=names();
+        let mut lines=fs::read_to_string(&p).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
+        lines.resize(COLORS.len(),String::new());
+        lines[i]=name.replace(['\n','\r','\t']," ");
+        fs::create_dir_all(p.parent().unwrap())?;
+        let tmp=p.with_extension("tmp");
+        fs::write(&tmp,lines.join("\n"))?;
+        fs::rename(tmp,p)
+    };
+    if let Err(err)=save(){warn(h,&err.to_string());}
 }
 
-/// A round 16 px spot in a 32-bit bitmap (premultiplied), for the menu. The edge is smoothed.
 fn spot(color: u32) -> Vec<u32> {
     let [r, g, b, _] = color.to_le_bytes().map(|c| c as f32);
     (0..256).map(|i| {
@@ -132,7 +160,7 @@ unsafe fn fill_menu(m: HMENU, folder: &Path) -> Spots {
     for (i, c) in COLORS.iter().enumerate() {
         let id = MENU_COLOR + i as u32;
         let bmp = unsafe { CreateBitmap(16, 16, 1, 32, spot(c.1).as_ptr().cast()) };
-        unsafe { menu::item_icon(m, id as usize, color_name(i), bmp) };
+        unsafe { menu::item_icon(m, id as usize, &display(i), bmp) };
         spots.0.push(bmp);
         if now == Some(i) { unsafe { CheckMenuItem(m, id, MF_BYCOMMAND | MF_CHECKED) }; }
     }

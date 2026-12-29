@@ -354,6 +354,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn main() {
+    if winrust_common::launch::dock_handoff() { return (); }
     unsafe {
         decode::com_init();
         SetProcessDPIAware();

@@ -28,7 +28,7 @@ fn self_exe() -> PathBuf {
     home().join("WinRust.exe")
 }
 
-pub(crate) fn current() -> &'static str { "1.0.8" }
+pub(crate) fn current() -> &'static str { "1.0.9" }
 pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) {
         soft("WinRust", register_local());
@@ -75,14 +75,19 @@ fn targets(name: &str) -> Vec<PathBuf> {
     }
 }
 
-fn fetch(dir: &Path, name: &str, max: &str) -> Result<(), String> {
-    let status = PathBuf::from(env::var_os("SystemRoot").ok_or("Windows directory")?)
+fn fetch(name: &str, max: usize, dest: Option<&Path>) -> Result<Vec<u8>, String> {
+    let curl = PathBuf::from(env::var_os("SystemRoot").ok_or("Windows directory")?)
         .join(r"System32\curl.exe");
-    let ok = Command::new(status).creation_flags(0x08000000)
-        .args(["-q","--fail","--silent","--location","--max-time","120","--max-filesize",max,
-               "--proto","=https","--proto-redir","=https","-o"])
-        .arg(dir.join(name)).arg(format!("{RELEASE}/{name}")).status().map_err(|e| e.to_string())?;
-    if ok.success() { Ok(()) } else { Err(format!("无法获取 {name}，请检查网络或发布状态。")) }
+    let mut cmd = Command::new(&curl);
+    cmd.creation_flags(0x08000000).args(["-q","--fail","--silent","--location","--max-time","120",
+        "--max-filesize",&max.to_string(),"--proto","=https","--proto-redir","=https"]);
+    if let Some(path) = dest { cmd.arg("-o").arg(path); }
+    let out = cmd.arg(format!("{RELEASE}/{name}")).output()
+        .map_err(|e| format!("无法启动 {} 获取 {name}：{e}",curl.display()))?;
+    if !out.status.success() || out.stdout.len()>max {
+        return Err(format!("无法获取 {name}（curl {}），请检查网络或发布状态。",out.status));
+    }
+    Ok(out.stdout)
 }
 
 // Called only by the copy whose signed release manifest was verified by the installer.
@@ -128,40 +133,53 @@ pub(crate) fn apply_embedded() -> Result<(), String> {
 }
 
 pub(crate) fn check_and_apply() -> Result<String,String> {
-    let dir = program_files().join(format!("Dock-release-{}",std::process::id()));
-    fs::create_dir(&dir).map_err(|e|e.to_string())?;
-    let result = download_release(&dir);
-    let _ = fs::remove_dir_all(dir);
+    // Do not write to Program Files to answer a read-only version check.
+    let result = check_release();
+    if let Err(e) = &result { log(&format!("Dock update: {e}")); }
     result
 }
 
-fn download_release(dir: &Path) -> Result<String,String> {
-    fetch(dir,"manifest.txt","65536")?;
-    fetch(dir,"manifest.sig","512")?;
-    let text=fs::read(dir.join("manifest.txt")).map_err(|e|e.to_string())?;
-    let sig=fs::read_to_string(dir.join("manifest.sig")).map_err(|e|e.to_string())?;
+fn check_release() -> Result<String,String> {
+    let text=fetch("manifest.txt",65536,None)?;
+    let signature=fetch("manifest.sig",512,None)?;
+    let sig=std::str::from_utf8(&signature).map_err(|_|"签名格式无效")?;
     let m=manifest::verify(&text,sig.trim(),KEY.trim())?;
     let latest=manifest::ver(&m.version).ok_or("版本号无效")?;
     let own=manifest::ver(&format!("v{}",current())).ok_or("本地版本无效")?;
     let installed=reg_str(ARP,"DisplayVersion").and_then(|s|manifest::ver(&format!("v{}",s.trim_start_matches('v')))).unwrap_or_default();
+    if latest < own && installed < own {
+        return Ok(format!("当前安装器 {} 高于线上正式版 {}，未更改已安装组件。",current(),m.version));
+    }
     if latest <= own && (!self_exe().is_file() || installed >= own) {
         return Ok(format!("已是最新版本 {}",current()));
     }
     if latest < own || latest < installed { return Err("已拒绝降级".into()); }
     let hash=m.files.iter().find(|(_,n)|n=="WinRust.exe").ok_or("缺少安装器摘要")?;
-    fetch(dir,"WinRust.exe","134217728")?;
+    if !winrust_common::proc::elevated() {
+        return Err("发现新版本，请右键安装包，选择「以管理员身份运行」后更新。".into());
+    }
+    let dir = program_files().join(format!("Dock-release-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+    fs::create_dir(&dir).map_err(|e|format!("无法创建更新目录 {}：{e}",dir.display()))?;
+    let result=download_release(&dir,&hash.0,&m.version);
+    let _=fs::remove_dir_all(dir);
+    result
+}
+
+fn download_release(dir:&Path,expected:&str,version:&str)->Result<String,String> {
     let exe=dir.join("WinRust.exe");
-    if manifest::sha256_hex(&fs::read(&exe).map_err(|e|e.to_string())?) != hash.0 { return Err("安装器校验失败".into()); }
+    fetch("WinRust.exe",134217728,Some(&exe))?;
+    if manifest::sha256_hex(&fs::read(&exe).map_err(|e|format!("读取 {} 失败：{e}",exe.display()))?) != expected { return Err("安装器校验失败".into()); }
     match unsafe { crate::ui::restore_choice(std::ptr::null_mut()) } {
         Some(true) => crate::install::checkpoint()?,
         Some(false) => (),
         None => return Ok("已取消更新".into()),
     }
-    let status=Command::new(&exe).arg("--apply-dock-release").creation_flags(0x08000000).status().map_err(|e| e.to_string())?;
+    let status=Command::new(&exe).arg("--apply-dock-release").creation_flags(0x08000000).status().map_err(|e|format!("启动 {} 失败：{e}",exe.display()))?;
     if !status.success() { return Err("更新失败，请检查文件占用及安装日志。".into()); }
     let me=env::current_exe().map_err(|e|e.to_string())?;
     if me != self_exe() && let Err(e)=swap::swap_all(&exe,&[me]) {
         return Err(format!("组件已更新，启动文件未替换：{e}"));
     }
-    Ok(format!("已更新至 {}，请重新登录以加载新版组件。",m.version))
+    Ok(format!("已更新至 {}，请重新登录以加载新版组件。",version))
 }

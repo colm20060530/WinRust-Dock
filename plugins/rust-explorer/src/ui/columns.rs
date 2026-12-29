@@ -134,16 +134,17 @@ pub(crate) unsafe fn columns_resizable(list: HWND) -> bool {
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(list, &mut cr);
     let min = COL_MIN.with(|c| c.get());
-    min != [0; 3] && columns_right(cr.right) >= sc(200) + min.iter().sum::<i32>()
+    min != [0; 3] && cr.right > sc(100)
 }
 
 /// Applies a divider drag on the list: from the widths `from` it began with, column `k` goes to `target` px within the
 /// limits (see `resized`). Dragging back gives the columns pushed together their room again.
 pub(crate) unsafe fn resize_column(list: HWND, from: [i32; 4], k: usize, target: i32) {
     if k > 2 || !columns_resizable(list) { return; }
-    let min = COL_MIN.with(|c| c.get());
+    let min=[sc(48).min(from[1]),sc(42).min(from[2]),sc(64).min(from[3])];
     let from = grown(from, min); // a folder size that arrived meanwhile may need more room than at the start
-    let next = resized(from, [sc(200), min[0], min[1], min[2]], k, target).unwrap_or(from);
+    let next = resized(from, [sc(82).min(from[0]), min[0], min[1], min[2]], k, target).unwrap_or(from);
+    COL_MIN.set(min);
     COL_W.set([next[1], next[2], next[3]]);
     let cur = widths_now(list);
     let Some(left) = changed_from(cur, next, sc(60)) else { return };
@@ -213,7 +214,7 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
             } else {
                 fit(0, &friendly_date_in(date_text(r.shown_time()), &days), 18);
                 fit(1, &type_text(&r.name, r.dir), 18);
-                if r.size != SIZE_UNKNOWN { fit(2, &size_text(r.size), 24); }
+                if r.size != SIZE_UNKNOWN { fit(2, &size_text(r.size), 40); }
             }
         }
     });
@@ -221,6 +222,7 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
     ReleaseDC(list, dc);
     DeleteObject(f_bold as HGDIOBJ);
     let prev = COL_W.with(|c| c.get());
+    min[2]=min[2].max(sc(108));
     COL_MIN.set(min);
     let want = [min[0].max(with_bar), min[1], min[2]];
     COL_W.set(if keep { [prev[0].max(want[0]), prev[1].max(want[1]), prev[2].max(want[2])] } else { want });
@@ -234,7 +236,7 @@ pub unsafe fn folder_size_fits(list: HWND, size: u64) {
     let dc = GetDC(list);
     let f = list_fonts().1 as HFONT; // the cached detail font: one of these arrives per folder
     let old = SelectObject(dc, f as HGDIOBJ);
-    let width = (label_width(dc, &size_text(size)) + sc(24)).min(sc(280));
+    let width = (label_width(dc, &size_text(size)) + sc(40)).min(sc(280));
     SelectObject(dc, old);
     ReleaseDC(list, dc);
     let mut min = COL_MIN.with(|c| c.get());

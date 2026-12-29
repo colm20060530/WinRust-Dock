@@ -228,6 +228,7 @@ fn apply_all(surfaces: &[Surface], live: &Live) {
 }
 
 fn main() -> windows_core::Result<()> {
+    if winrust_common::launch::dock_handoff() { return Ok(()); }
     unsafe {
         let name = wide(r"Local\WinRustWallpaper");
         CreateMutexW(null(), 0, name.as_ptr());

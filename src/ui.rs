@@ -141,6 +141,7 @@ const ON_ACCENT: u32 = rgb(255, 255, 255); // text and ticks on the accent colou
 thread_local! {
     static PAGE: Cell<u8> = const { Cell::new(0) }; // 0 options, 1 components, 2 working, 3 done
     static INSTALL_MODE: Cell<usize> = const { Cell::new(ID_RECOMMENDED) };
+    static CHECKING: Cell<bool> = const { Cell::new(false) };
     static REMOVING_ALL: Cell<bool> = const { Cell::new(false) }; // the job is "remove WinRust"
     static UPD_ONLY: Cell<bool> = const { Cell::new(false) }; // the custom page picks components to update, nothing is added or removed (#539)
 }
@@ -450,7 +451,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         t!("Готово", "Finish", ja: "完了", pt: "Concluir", zh: "完成", es: "Finalizar", de: "Fertig", fr: "Terminé", tr: "Bitti", tw: "完成", ko: "완료"),
     ];
     for (k, label) in steps_names.iter().enumerate() {
-        let y = 100.0 + k as f32 * 46.0;
+        if CHECKING.get() && page >= 2 && k < 2 { continue; }
+        let label = if CHECKING.get() && page >= 2 && k == 2 { update_label() } else { *label };
+        let step = if CHECKING.get() && page >= 2 { k - 2 } else { k };
+        let y = 100.0 + step as f32 * 46.0;
         let cur = k as u8 == page;
         // Express picks the components itself: that step counts as done once it is past
         let done = (k as u8) < page;
@@ -465,7 +469,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         } else {
             let line = if cur { ACCENT } else { rgb(80, 80, 80) };
             ui.round(c, 11.0, SIDE, line);
-            ui.text(&(k + 1).to_string(), c, 11.0, 600, if cur { TEXT } else { DIM }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            ui.text(&(step + 1).to_string(), c, 11.0, 600, if cur { TEXT } else { DIM }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         let fg = if cur { TEXT } else if done { lerp(TEXT, DIM, 0.3) } else { DIM };
         ui.text(label, [56.0, y, SIDE_W - 8.0, y + 38.0], 13.5, if cur { 600 } else { 400 }, fg, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -601,8 +605,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let all = REMOVING_ALL.get();
             title(
                 &ui,
-                if all { t!("Удаление WinRust", "Removing WinRust", ja: "WinRust を削除しています", pt: "Removendo a WinRust", zh: "正在移除 WinRust", es: "Quitando WinRust", de: "WinRust wird entfernt", fr: "Désinstallation de WinRust", tr: "WinRust kaldırılıyor", tw: "正在移除 WinRust") } else { t!("Установка WinRust", "Installing WinRust", ja: "WinRust をインストールしています", pt: "Instalando a WinRust", zh: "正在安装 WinRust", es: "Instalando WinRust", de: "WinRust wird installiert", fr: "Installation de WinRust", tr: "WinRust yükleniyor", tw: "正在安裝 WinRust") },
-                t!("Не закрывайте окно до конца. Экран может мигнуть, пока меняются части Windows.", "Keep the window open until it finishes. The screen may flicker while Windows parts are swapped.", ja: "完了するまでウィンドウを閉じないでください。Windows の部品を入れ替える間、画面がちらつくことがあります。", pt: "Mantenha a janela aberta até terminar. A tela pode piscar enquanto partes do Windows são trocadas.", zh: "完成之前请不要关闭窗口。替换 Windows 部件时屏幕可能会闪烁。", es: "Deja la ventana abierta hasta que termine. La pantalla puede parpadear mientras se cambian partes de Windows.", de: "Lassen Sie das Fenster geöffnet, bis der Vorgang abgeschlossen ist. Der Bildschirm kann flackern, während Windows-Teile ausgetauscht werden.", fr: "Gardez cette fenêtre ouverte jusqu’à la fin. L’écran peut clignoter pendant le remplacement des composants Windows.", tr: "İşlem bitene kadar pencereyi açık tut. Windows bileşenleri değişirken ekran titreyebilir.", tw: "完成前請勿關閉此視窗。替換 Windows 元件時，螢幕可能會閃爍。"),
+                if CHECKING.get() { update_label() } else if all { t!("Удаление WinRust", "Removing WinRust", ja: "WinRust を削除しています", pt: "Removendo a WinRust", zh: "正在移除 WinRust", es: "Quitando WinRust", de: "WinRust wird entfernt", fr: "Désinstallation de WinRust", tr: "WinRust kaldırılıyor", tw: "正在移除 WinRust") } else { t!("Установка WinRust", "Installing WinRust", ja: "WinRust をインストールしています", pt: "Instalando a WinRust", zh: "正在安装 WinRust", es: "Instalando WinRust", de: "WinRust wird installiert", fr: "Installation de WinRust", tr: "WinRust yükleniyor", tw: "正在安裝 WinRust") },
+                if CHECKING.get() { "正在获取正式版信息，请稍候。" } else { t!("Не закрывайте окно до конца. Экран может мигнуть, пока меняются части Windows.", "Keep the window open until it finishes. The screen may flicker while Windows parts are swapped.", ja: "完了するまでウィンドウを閉じないでください。Windows の部品を入れ替える間、画面がちらつくことがあります。", pt: "Mantenha a janela aberta até terminar. A tela pode piscar enquanto partes do Windows são trocadas.", zh: "完成之前请不要关闭窗口。替换 Windows 部件时屏幕可能会闪烁。", es: "Deja la ventana abierta hasta que termine. La pantalla puede parpadear mientras se cambian partes de Windows.", de: "Lassen Sie das Fenster geöffnet, bis der Vorgang abgeschlossen ist. Der Bildschirm kann flackern, während Windows-Teile ausgetauscht werden.", fr: "Gardez cette fenêtre ouverte jusqu’à la fin. L’écran peut clignoter pendant le remplacement des composants Windows.", tr: "İşlem bitene kadar pencereyi açık tut. Windows bileşenleri değişirken ekran titreyebilir.", tw: "完成前請勿關閉此視窗。替換 Windows 元件時，螢幕可能會閃爍。") },
             );
             let steps = STEPS.lock().unwrap().clone();
             let job = JOB.load(Relaxed);
@@ -616,7 +620,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 let (a, b) = ((-0.3 + 1.3 * t).max(0.0), (1.3 * t).min(1.0));
                 let bw = bar[2] - bar[0];
                 ui.round([bar[0] + bw * a, bar[1], bar[0] + bw * b, bar[3]], 1.0, ACCENT, ACCENT);
-                (if all { t!("Возвращаются стандартные части Windows…", "Bringing the stock Windows parts back…", ja: "Windows 標準の部品を戻しています…", pt: "Trazendo de volta as partes originais do Windows…", zh: "正在恢复系统自带的 Windows 部件…", es: "Devolviendo las partes originales de Windows…", de: "Die Standardteile von Windows werden wiederhergestellt …", fr: "Restauration des composants Windows d’origine…", tr: "Windows'un kendi bileşenleri geri getiriliyor…", tw: "正在還原 Windows 原廠元件…").to_string() } else { t!("Подготовка…", "Preparing…", zh: "正在准备…").to_string() }, None)
+                (if CHECKING.get() { "正在检查并验证更新…".to_string() } else if all { t!("Возвращаются стандартные части Windows…", "Bringing the stock Windows parts back…", ja: "Windows 標準の部品を戻しています…", pt: "Trazendo de volta as partes originais do Windows…", zh: "正在恢复系统自带的 Windows 部件…", es: "Devolviendo las partes originales de Windows…", de: "Die Standardteile von Windows werden wiederhergestellt …", fr: "Restauration des composants Windows d’origine…", tr: "Windows'un kendi bileşenleri geri getiriliyor…", tw: "正在還原 Windows 原廠元件…").to_string() } else { t!("Подготовка…", "Preparing…", zh: "正在准备…").to_string() }, None)
             } else {
                 let q = pos.unwrap_or(0);
                 let f = (q as f32 + 0.5) / total as f32;
@@ -650,6 +654,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let col = if ok { ACCENT } else { BAD };
             ui.round(c, 22.0, col, col);
             ui.text_in(if ok { "\u{E73E}" } else { "\u{E711}" }, c, 18.0, 700, ON_ACCENT, DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
+            if CHECKING.get() {
+                let title = if !ok { "更新未完成" } else if msg.starts_with("当前安装器") { "暂无更高版本" } else if msg.starts_with("已是最新版本") {
+                    "已是最新版本"
+                } else if msg.starts_with("已取消") { "已取消更新" } else { "更新完成" };
+                ui.text(title, [c[2]+16.0,92.0,X1,136.0],21.0,600,TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+                ui.text(&msg,[X0,164.0,X1,FOOT_Y-8.0],14.0,400,if ok {TEXT} else {BAD},DT_LEFT|DT_WORDBREAK);
+            } else {
             let head = match (ok, all) {
                 (true, true) => t!("WinRust удалён", "WinRust has been removed", ja: "WinRust を削除しました", pt: "A WinRust foi removida", zh: "WinRust 已移除", es: "WinRust se ha quitado", de: "WinRust wurde entfernt", fr: "WinRust a été désinstallé", tr: "WinRust kaldırıldı", tw: "WinRust 已移除"),
                 (true, false) => t!("Установка WinRust завершена", "WinRust setup has finished", ja: "WinRust のセットアップが完了しました", pt: "A instalação da WinRust terminou", zh: "WinRust 安装已完成", es: "La instalación de WinRust ha terminado", de: "Das WinRust-Setup ist abgeschlossen", fr: "L’installation de WinRust est terminée", tr: "WinRust kurulumu tamamlandı", tw: "WinRust 安裝已完成"),
@@ -683,6 +694,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 ui.text(word, [X0 + 260.0, y, X1, y + 26.0], 13.0, 600, c, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
             }
             ui.text(&msg, [X0, NOTE_Y, X1, FOOT_Y - 8.0], 12.0, 400, if ok { DIM } else { BAD }, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
+            }
             button(&ui, back_box(), t!("К параметрам", "Options", ja: "オプション", pt: "Opções", zh: "选项", es: "Opciones", de: "Zu den Optionen", tr: "Seçenekler", tw: "選項"), 1, hot(ID_BACK));
             button(&ui, primary_box(), t!("Закрыть", "Close", ja: "閉じる", pt: "Fechar", zh: "关闭", es: "Cerrar", de: "Schließen", fr: "Fermer", tr: "Kapat", tw: "關閉"), 0, hot(ID_MAIN));
         }
@@ -811,6 +823,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
 pub(crate) fn start(hwnd: HWND, which: usize, job: impl FnOnce() -> Result<String, String> + Send + 'static) {
     JOB.store(which, Relaxed);
     BUSY.store(true, Relaxed);
+    CHECKING.set(false);
     REMOVING_ALL.set(which == PLUGINS.len());
     RESULTS.lock().unwrap().clear();
     MSG.lock().unwrap().0.clear();
@@ -894,6 +907,11 @@ pub(crate) unsafe fn ask(hwnd: HWND, d: Dialog) {
     InvalidateRect(hwnd, null(), 0);
 }
 
+fn check_updates(hwnd: HWND) {
+    start(hwnd, STARTING, update::check_and_apply);
+    CHECKING.set(true);
+}
+
 fn update_label() -> &'static str {
     t!("Проверить обновления", "Check for updates", zh: "检查更新")
 }
@@ -906,9 +924,21 @@ pub(crate) unsafe fn restore_choice(hwnd: HWND) -> Option<bool> {
 }
 
 unsafe fn install_job(hwnd: HWND, installing: bool, job: impl FnOnce() -> Result<String,String> + Send + 'static) {
+    let admin=if installing {
+        let msg=t!("Запускать компоненты WinRust от имени администратора с запросом UAC?", "Run WinRust components as administrator? Windows may ask for consent at login and when opening files. This gives components access to protected files. No keeps normal permissions.", zh: "是否以管理员身份启动 WinRust 组件？这将允许修改受保护文件，登录或打开窗口时可能出现 Windows 授权提示。预览工作进程保留普通权限。选择“否”使用普通模式。");
+        let focus=if winrust_common::launch::dock_admin_mode(){0}else{MB_DEFBUTTON2};
+        match MessageBoxW(hwnd,wide(msg).as_ptr(),wide("WinRust Dock").as_ptr(),MB_YESNOCANCEL|MB_ICONQUESTION|focus){
+            IDYES=>Some(true),IDNO=>Some(false),_=>return
+        }
+    }else{None};
     let Some(restore) = (if installing {restore_choice(hwnd)} else {Some(false)}) else { return };
     start(hwnd, STARTING, move || {
         if restore { crate::install::checkpoint()?; }
+        if let Some(choice)=admin {
+            if !winrust_common::reg::set_dword(winrust_common::launch::DOCK_INSTALL_KEY,"DockAdmin",choice as u32){
+                return Err("WinRust Dock: 无法保存权限选择，请使用管理员身份运行安装器。".into())
+            }
+        }
         job()
     });
 }
@@ -954,7 +984,7 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
     }
     let repaint = || InvalidateRect(hwnd, null(), 0);
     match (PAGE.get(), id) {
-        (0, ID_UPDATE) => start(hwnd, STARTING, update::check_and_apply),
+        (0, ID_UPDATE) => check_updates(hwnd),
         (_, ID_LANG) => {
             open_lang_list(hwnd);
             HOVER.set(None);
@@ -970,7 +1000,7 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             HOVER.set(None);
             repaint();
         }
-        (0, ID_MAIN) if safe_steps().1 => start(hwnd, STARTING, update::check_and_apply),
+        (0, ID_MAIN) if safe_steps().1 => check_updates(hwnd),
         (0, ID_MAIN) => {
             // Recommended: only the tools that replace nothing, no questions
             let steps = safe_steps().0.into_iter().map(|i| (i, true)).collect();
@@ -1026,7 +1056,7 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             }
             repaint();
         }
-        (1, ID_MAIN) if diff() == (vec![],vec![]) => start(hwnd, STARTING, update::check_and_apply),
+        (1, ID_MAIN) if diff() == (vec![],vec![]) => check_updates(hwnd),
         (1, ID_MAIN) => {
             let (rm, add) = diff();
             let mut text = String::new();

@@ -721,7 +721,8 @@ fn main() {
     if winrust_common::extract::serve_filter() {
         return;
     }
-    let mut args: Vec<String> = env::args().skip(1).collect();
+    if winrust_common::launch::dock_handoff() { return; }
+    let mut args: Vec<String> = winrust_common::launch::args().skip(1).collect();
     let (mut drive, mut explicit) = ('C', None);
     if args.first().map(|a| a == "-d").unwrap_or(false) && args.len() >= 2 {
         drive = args[1].chars().next().unwrap_or('C').to_ascii_uppercase();

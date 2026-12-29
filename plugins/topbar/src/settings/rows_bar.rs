@@ -1,7 +1,6 @@
 use super::*;
 
 pub(super) unsafe fn position_rows() -> Vec<Row> {
-    use i18n::style as st;
     let mut app_icons = vec![(0u32, t!("Авто", "Auto", ar: "تلقائي", ja: "自動", pt: "Auto", zh: "自动", es: "Automático", tw: "自動", uk: "Авто", fr: "Auto", de: "Auto", tr: "Otomatik").to_string())];
     app_icons.extend(crate::APP_ICON_SIZES.iter().map(|&v| (v, format!("{v} px"))));
     let texts: Vec<_> = [85u32, 100, 110, 125].into_iter().map(|v| (v, pct(v))).collect();
@@ -13,14 +12,6 @@ pub(super) unsafe fn position_rows() -> Vec<Row> {
         relook(true);
     });
     vec![
-        choice(t!("Прятать панель, пока она не нужна", "Hide the bar until needed", ar: "إخفاء الشريط حتى الحاجة إليه", ja: "必要なときだけバーを表示", pt: "Esconder a barra até ser necessária", zh: "不用时隐藏任务栏", es: "Ocultar la barra hasta que haga falta", de: "Leiste ausblenden, bis sie gebraucht wird", fr: "Masquer la barre jusqu’à ce qu’elle soit nécessaire", tr: "Gerekene kadar çubuğu gizle", tw: "不使用時自動隱藏工作列", ko: "필요할 때까지 작업 표시줄 숨기기", uk: "Ховати панель, доки вона не потрібна"), &[
-            (st::AutoHide::Off, t!("Нет", "Off", ar: "إيقاف", ja: "オフ", pt: "Não", zh: "关闭", es: "No", de: "Aus", fr: "Non", tr: "Kapalı", tw: "關閉", ko: "끔", uk: "Вимк.").to_string()),
-            (st::AutoHide::Smart, t!("Под окном", "Under windows", ar: "أسفل النوافذ", ja: "重なる時", pt: "Sob janelas", zh: "被遮挡时", es: "Bajo ventanas", de: "Bei Fenstern", fr: "Sous fenêtre", tr: "Pencerede", tw: "被遮擋時", ko: "창에 가릴 때", uk: "Під вікном").to_string()),
-            (st::AutoHide::Always, t!("Всегда", "Always", ar: "دائمًا", ja: "常に", pt: "Sempre", zh: "始终", es: "Siempre", de: "Immer", fr: "Toujours", tr: "Her zaman", tw: "一律", ko: "항상", uk: "Завжди").to_string()),
-        ], st::autohide_mode(), |m| {
-            st::set_autohide_mode(m); // the reserved strip comes or goes with it
-            relook(true);
-        }),
         choice(t!("Значки программ", "App icons", ar: "أيقونات التطبيقات", ja: "アプリのアイコン", pt: "Ícones dos aplicativos", zh: "应用图标", es: "Iconos de las apps", tw: "應用程式圖示", uk: "Значки програм", fr: "Icônes des applications", de: "App-Symbole", tr: "Uygulama simgeleri"), &app_icons, crate::opt(Opt::AppIconPx), |v| {
             crate::set_opt(Opt::AppIconPx, v);
             reload_icons();

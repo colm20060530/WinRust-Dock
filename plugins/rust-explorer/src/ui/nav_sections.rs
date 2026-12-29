@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Section { Quick, Drives, Network }
+pub enum Section { Quick, Drives, Network, Tags }
 
 thread_local! { static FOLDED: Cell<u8> = const { Cell::new(0) }; }
 
@@ -66,14 +66,15 @@ pub fn nav_init(h: HWND) {
             v.push(NavItem { title: "OneDrive".into(), path: p, glyph: ONEDRIVE_GLYPH, cap: None, sec: None });
         }
         if recent_allowed() { v.push(NavItem { title: recent_label().into(), path: RECENT.into(), glyph: "\u{E823}", cap: None, sec: None }); }
-        let favorites = labels::folders();
-        if !favorites.is_empty() {
-            let folded = labels::folded();
-            v.push(NavItem { title: labels::favorites_label().into(), path: FAVORITES.into(), glyph: if folded { "\u{E76C}" } else { "\u{E70D}" }, cap: None, sec: None });
-            if !folded { v.extend(favorites.into_iter().map(|p| NavItem { title: label(&p), path: p, glyph: FAVORITE_GLYPH, cap: None, sec: None })); }
-        }
         v.push(NavItem { title: t!("Корзина", "Recycle Bin", ar: "سلة المحذوفات", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик").into(), path: PathBuf::from(crate::BIN), glyph: "\u{E74D}", cap: None, sec: None });
         v.push(NavItem { title: pc_label().into(), path: THIS_PC.into(), glyph: "\u{E7F4}", cap: None, sec: None });
+    }
+    v.push(head(Section::Tags,"颜色标签"));
+    if !section_folded(Section::Tags) {
+        for (path,title,expanded,folders) in labels::groups(){
+            v.push(NavItem { title,path, glyph:if expanded {"\u{E70D}"}else{"\u{E76C}"},cap:None,sec:None });
+            if expanded {v.extend(folders.into_iter().map(|p| NavItem { title:label(&p),path:p,glyph:FAVORITE_GLYPH,cap:None,sec:None }));}
+        }
     }
     let drives = drive_inventory();
     v.push(head(Section::Drives, drives_label()));

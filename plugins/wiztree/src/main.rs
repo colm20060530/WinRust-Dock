@@ -134,7 +134,7 @@ fn rescan(hwnd: HWND, drive: char) {
     unsafe { InvalidateRect(hwnd, null(), 0) };
     let h = hwnd as isize;
     std::thread::spawn(move || {
-        let r: Result<Tree, String> = scan(drive).map(build);
+        let r: Result<Tree, String> = if unsafe { IsUserAnAdmin() } != 0 { scan(drive) } else { scan_accessible(drive) }.map(build);
         unsafe { PostMessageW(h as HWND, WM_DONE, 0, Box::into_raw(Box::new(r)) as isize) };
     });
 }
@@ -374,16 +374,10 @@ fn main() {
         }
         let has = |f: &str| args.iter().any(|a| a == f);
         let drive = args.iter().find(|a| a.len() == 2 && a.ends_with(':')).and_then(|a| a.chars().next()).filter(char::is_ascii_alphabetic).map_or('C', |c| c.to_ascii_uppercase());
-        if IsUserAnAdmin() == 0 {
-            // raw volume access needs admin. Asked for once at most: on a PC that elevates without a prompt, a copy that
-            // could not be raised started the next one forever (the cursor spun, nothing opened)
+        let limited = IsUserAnAdmin() == 0;
+        if limited && !has("--elevated") {
             let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
             let mode = format!("{drive}:");
-            if has("--elevated") {
-                let msg = t!("WinRust Disk нужны права администратора, чтобы читать диски, а Windows их не дала. Откройте его из меню «Пуск».", "WinRust Disk needs administrator rights to read the drives, and Windows did not give them. Open it from the Start menu.", ja: "WinRust Disk はドライブを読み取るために管理者権限が必要ですが、Windows から付与されませんでした。スタート メニューから開いてください。", pt: "O WinRust Disk precisa de direitos de administrador para ler as unidades, e o Windows não os concedeu. Abra-o pelo menu Iniciar.", zh: "WinRust Disk 需要管理员权限才能读取磁盘，但 Windows 没有授予。请从开始菜单打开它。", es: "WinRust Disk necesita permisos de administrador para leer las unidades y Windows no los concedió. Ábrelo desde el menú Inicio.", de: "WinRust Disk benötigt Administratorrechte, um die Laufwerke zu lesen, und Windows hat sie nicht erteilt. Öffnen Sie es über das Startmenü.", fr: "WinRust Disk a besoin des droits d’administrateur pour lire les lecteurs, mais Windows ne les lui a pas accordés. Ouvrez-le depuis le menu Démarrer.", tr: "WinRust Disk sürücüleri okumak için yönetici izni istiyor, Windows vermedi. Başlat menüsünden aç.", tw: "WinRust Disk 需要系統管理員權限才能讀取磁碟機，但 Windows 未授予該權限。請從「開始」功能表開啟它。");
-                MessageBoxW(null_mut(), wide(msg).as_ptr(), wide("WinRust Disk").as_ptr(), MB_ICONWARNING);
-                return;
-            }
             if elevation() != 3 && !has("--via-shell") && explorer_is_shell() && let Some(note) = note_path() {
                 // a token UAC cannot raise: Explorer starts a copy with its own, and that one asks
                 let _ = note.parent().map(std::fs::create_dir_all);
@@ -391,15 +385,15 @@ fn main() {
                     return;
                 }
             }
-            ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe).as_ptr(), wide(&format!("{mode} --elevated")).as_ptr(), null(), SW_SHOWNORMAL);
-            return;
+            let result = ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe).as_ptr(), wide(&format!("{mode} --elevated")).as_ptr(), null(), SW_SHOWNORMAL);
+            if result as isize > 32 || GetLastError() == ERROR_CANCELLED { return; }
         }
         SetProcessDPIAware();
         let (inst, class) = (GetModuleHandleW(null()), wide("WinRustDisk"));
         let wc = WNDCLASSW { style: 0, lpfnWndProc: Some(proc), cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: LoadIconW(inst, 1 as _), hCursor: LoadCursorW(null_mut(), IDC_ARROW), hbrBackground: null_mut(), lpszMenuName: null(), lpszClassName: class.as_ptr() };
         RegisterClassW(&wc);
         let p = winrust_common::place::centered(1280, 800);
-        let hwnd = CreateWindowExW(0, class.as_ptr(), wide("WinRust Disk").as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
+        let hwnd = CreateWindowExW(0, class.as_ptr(), wide(if limited { "WinRust Disk（普通权限，仅统计可访问文件）" } else { "WinRust Disk" }).as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
         winrust_common::icons::apply(hwnd, 1);
         title_bar(hwnd);
         rescan(hwnd, drive);

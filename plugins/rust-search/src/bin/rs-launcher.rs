@@ -1578,7 +1578,7 @@ fn count_text(n: usize, ru: (&str, &str, &str), en: &str, ja: &str, pt: &str, zh
         winrust_common::Lang::Ja => format!("{n} {ja}"),
         winrust_common::Lang::Pt => format!("{n} {pt}"),
         winrust_common::Lang::Zh => format!("{n} {zh}"),
-        winrust_common::Lang::En | winrust_common::Lang::Cs => format!("{n} {en}{}", if n == 1 { "" } else { "s" }),
+        winrust_common::Lang::En | winrust_common::Lang::Uk | winrust_common::Lang::Ar | winrust_common::Lang::Cs => format!("{n} {en}{}", if n == 1 { "" } else { "s" }),
     }
 }
 
@@ -2272,6 +2272,7 @@ fn search_host_guard() {
 }
 
 fn main() {
+    if winrust_common::launch::dock_handoff() { return (); }
     if winrust_common::extract::serve_filter() {
         return;
     }

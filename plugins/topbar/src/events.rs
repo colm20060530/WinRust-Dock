@@ -3,6 +3,8 @@
 
 use super::*;
 
+pub(crate) static STOCK_START_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 thread_local! {
     pub(super) static APP_FG: Cell<HWND> = const { Cell::new(null_mut()) }; // last foreground window that is not ours: the language button acts on it
 }
@@ -98,6 +100,12 @@ pub(super) unsafe extern "system" fn win_event(_: windows_sys::Win32::UI::Access
             let mut pid = 0;
             GetWindowThreadProcessId(w, &mut pid);
             if w == GetForegroundWindow() {
+                // Win can open Windows Start even when clicking our button opens
+                // the Dock flyout. Follow actual foreground changes, not key presses.
+                let start = crate::run::is_stock_start(w);
+                if STOCK_START_OPEN.swap(start, Relaxed) != start {
+                    PostMessageW(bar, START_CHANGED, 0, 0);
+                }
                 tray_foreground_changed(w, pid);
                 update_remote_fg(w);
                 drop_target::note_window(w, true); // the activation history a drag's bring picks from

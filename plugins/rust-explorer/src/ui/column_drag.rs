@@ -74,6 +74,16 @@ pub(crate) unsafe extern "system" fn hdr_sub(h: HWND, m: u32, wp: WPARAM, lp: LP
             let mut ht: HDHITTESTINFO = std::mem::zeroed();
             ht.pt = POINT { x: (lp & 0xFFFF) as i16 as i32, y: ((lp >> 16) & 0xFFFF) as i16 as i32 };
             SendMessageW(h, HDM_HITTEST, 0, &mut ht as *mut _ as isize);
+            let widths=widths_now(GetParent(h));
+            let mut edge=0;
+            for (idx,width) in widths[..3].iter().enumerate(){
+                edge+=width;
+                if (ht.pt.x-edge).abs()<=sc(6) {
+                    ht.flags|=HHT_ONDIVIDER;
+                    ht.iItem=idx as i32;
+                    break;
+                }
+            }
             if ht.flags & HHT_ONDIVIDER != 0 {
                 let list = GetParent(h);
                 let k = ht.iItem;

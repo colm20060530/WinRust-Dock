@@ -56,7 +56,7 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
             let line = rc(r.left + inset, y, r.right, y + sc(spacing.nav_row)); // the title line (a drive has its usage bar below it)
             // a drive shows its own coloured icon, as in Explorer; other rows theirs when that is switched on, else a glyph
             let own = DRIVES.with_borrow(|d| d.iter().find(|d| Path::new(&d.root) == it.path).map(drive_icon));
-            let icon = own.unwrap_or_else(|| if inset > 0 { -1 } else { nav_icons::icon(&it.path) });
+            let icon = if labels::group(&it.path).is_some(){-1}else{own.unwrap_or_else(|| if inset > 0 { -1 } else { nav_icons::icon(&it.path) })};
             let himl = if icon >= 0 { small_icons() } else { 0 };
             if himl != 0 {
                 let (mut iw, mut ih) = (0, 0);
@@ -64,7 +64,7 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
                 ImageList_Draw(himl as _, icon, dc, line.left + sc(25) - iw / 2, (line.top + line.bottom - ih) / 2, ILD_TRANSPARENT);
             } else {
                 SelectObject(dc, f_glyph);
-                let ink = label.filter(|_| inset > 0).unwrap_or_else(|| mix(pal().dim, pal().accent, ta));
+                let ink = label.filter(|_| inset > 0 || labels::group(&it.path).is_some()).unwrap_or_else(|| mix(pal().dim, pal().accent, ta));
                 text(dc, it.glyph, rc(line.left + sc(10), line.top, line.left + sc(40), line.bottom), ink, DT_CENTER);
             }
             SelectObject(dc, f_txt);
@@ -209,6 +209,11 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return DefWindowProcW(h, m, wp, lp);
         }
         WM_RBUTTONUP => {
+            if let Some(k)=nav_at(y).and_then(|(_,p)|labels::group(&p)){
+                labels::rename(GetParent(h),k);
+                nav_refresh();
+                return 0;
+            }
             if NAV_DRAG.get().is_none() && !nav_on_grip(h, x) && !nav_bar::hit(h, x) {
                 if let Some((i, path)) = nav_at(y).filter(|(_, p)| !command_row(p)) {
                     let mut at = POINT { x, y };
@@ -239,7 +244,10 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             } else if nav_bar::hit(h, x) {
                 nav_bar::press(h, y);
             } else if let Some(i) = nav_row_at(y) {
-                if let Some(sec) = NAV.with_borrow(|n| n.get(i).and_then(|it| it.sec)) {
+                if let Some(k)=nav_path(i).and_then(|p|labels::group(&p)){
+                    labels::toggle(k);
+                    nav_refresh();
+                } else if let Some(sec) = NAV.with_borrow(|n| n.get(i).and_then(|it| it.sec)) {
                     set_section_folded(sec, !section_folded(sec));
                     NAVHOT.set(-1);
                     nav_refresh();

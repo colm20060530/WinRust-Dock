@@ -115,7 +115,7 @@ pub(crate) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
         let cut = if style().square() || size < 7 { 0 } else { 2 };
         let ink = CreateSolidBrush(0x00111111);
         let paper = CreateSolidBrush(0x00fefefe);
-        for (tile, light) in dock_tiles(r, size, gap, press > 0.0) {
+        for (tile, light) in dock_tiles(r, size, gap, crate::fly::is_open(crate::fly::Kind::Start) || crate::events::STOCK_START_OPEN.load(std::sync::atomic::Ordering::Relaxed)) {
             let (face, edge) = if light { (paper,ink) } else { (ink,paper) };
             pane(dc, tile, edge, cut);
             if size > 2 {

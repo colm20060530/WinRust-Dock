@@ -243,6 +243,14 @@ pub(crate) unsafe fn notice_btn(bar: HWND, b: NoticeBtn) {
     match b {
         NoticeBtn::Folder => {
             let Some(file) = notice_sel_path() else { return };
+            if let Some(exe) = winrust_common::file_manager() {
+                let opened = if winrust_common::launch::dock_admin_mode() && winrust_common::proc::elevated() {
+                    std::process::Command::new(&exe).arg("--select").arg(&file).spawn().is_ok()
+                } else {
+                    winrust_common::launch::executable_args(&exe, &["--select", &file.to_string_lossy()])
+                };
+                if opened { return; }
+            }
             // explorer.exe /select: the folder opens with the new picture highlighted; folder windows are hosted
             // by the user's own shell, so the bar's elevation does not spread to them
             ShellExecuteW(null_mut(), wide("open").as_ptr(), wide("explorer.exe").as_ptr(), wide(&format!("/select,\"{}\"", file.to_string_lossy())).as_ptr(), null(), SW_SHOWNORMAL);

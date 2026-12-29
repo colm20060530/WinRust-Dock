@@ -182,6 +182,11 @@ fn scan_mft(drive: char) -> Result<HashMap<u32, Rec>, String> {
     Ok(recs)
 }
 
+/// Directory enumeration under the caller's normal file permissions.
+pub fn scan_accessible(drive: char) -> Result<HashMap<u32, Rec>, String> {
+    scan_tree(drive).map(|r| r.recs)
+}
+
 pub fn scan_detailed(drive: char) -> Result<ScanResult, String> {
     if is_ntfs(drive) == Some(false) { return scan_tree(drive); }
     scan_mft(drive).map(|recs| ScanResult { recs, issues: Vec::new() })

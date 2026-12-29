@@ -99,6 +99,7 @@ fn start_page(arg: Option<&str>) -> Option<usize> {
 }
 
 fn main() {
+    if winrust_common::launch::dock_handoff() { return (); }
     winrust_common::crash::log_panics("rust-settings");
     let args: Vec<String> = winrust_common::launch::args().collect();
     if args.get(1).map(String::as_str) == Some("--sec") {

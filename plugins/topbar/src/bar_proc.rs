@@ -100,6 +100,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         DIM_CHANGED => dim::sync(hwnd),
         LANG_READY => lang_ready(hwnd),
         START_CHANGED => {
+            InvalidateRect(hwnd, null(), 0);
+            crate::second::invalidate();
             fs_update(hwnd);
             dim::wake(hwnd);
             // a game can sit topmost over a bar that never hid: Start came up alone, without it. Raise the bar with Start
