@@ -3,37 +3,115 @@
 
 use super::*;
 
+mod bar_style;
+pub(crate) use bar_style::*;
+
 pub(super) static OPT_VALS: std::sync::OnceLock<[std::sync::atomic::AtomicU32; OPTS.len()]> = std::sync::OnceLock::new();
 
 pub(super) fn appdata_file(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(name)
 }
 
-pub(super) fn opt_vals() -> &'static [std::sync::atomic::AtomicU32; OPTS.len()] {
-    OPT_VALS.get_or_init(|| OPTS.map(|(_, f)| std::fs::read_to_string(appdata_file(f)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or_else(|| match f {
+fn read_opt_file(name: &str) -> Option<u32> {
+    std::fs::read_to_string(appdata_file(name)).ok().and_then(|s| s.trim().parse().ok())
+}
+
+const ISLAND_REST_LINE: u32 = 0;
+const ISLAND_REST_PILL: u32 = 2;
+
+/// Maps legacy Dynamic Island files onto `Opt::IslandRest` when `topbar-island-rest.txt` is absent.
+/// `set_opt` deletes files when set to 0, so on real upgrades legacy flags are absent or non-zero:
+/// `IslandSlim` (1) folded the island into a thin line at rest, while `IslandKeepOpen` (1) without
+/// `IslandSlim` kept it visible instead of folding to a line.
+fn resolve_island_rest(rest: Option<u32>, slim: Option<u32>, keep_open: Option<u32>) -> u32 {
+    if let Some(v) = rest {
+        return v;
+    }
+    if slim.is_some_and(|v| v != 0) {
+        return ISLAND_REST_LINE;
+    }
+    if keep_open.is_some_and(|v| v != 0) {
+        return ISLAND_REST_PILL;
+    }
+    ISLAND_REST_LINE
+}
+
+fn dock_default(name: &str) -> Option<u32> {
+    Some(match name {
         "topbar-app-icon-px.txt" => 28,
         "topbar-font-percent.txt" => 85,
         "topbar-hide-delay.txt" => 500,
         "topbar-navigation-icon-px.txt" => 24,
         "topbar-indicator-style.txt" | "topbar-island-rest.txt" => 2,
+        "topbar-no-sound.txt" | "topbar-no-charge-animation.txt" | "topbar-island-quiet.txt" |
         "topbar-fit-content.txt" | "topbar-island-speed.txt" | "topbar-no-discord-count.txt" |
         "topbar-no-drag-snap.txt" | "topbar-no-gear.txt" | "topbar-no-power.txt" | "topbar-no-search.txt" |
         "topbar-no-start-pins.txt" | "topbar-no-store.txt" | "topbar-no-taskview.txt" | "topbar-no-toasts.txt" |
-        "topbar-prtsc-region.txt" | "topbar-shot-always.txt" | "topbar-spacing.txt" => 1,
-        _ => 0,
-    }).into()))
+        "topbar-prtsc-region.txt" | "topbar-shot-always.txt" | "topbar-spacing.txt" | "topbar-no-device-battery.txt" => 1,
+        _ => return None,
+    })
+}
+
+pub(super) fn opt_vals() -> &'static [std::sync::atomic::AtomicU32; OPTS.len()] {
+    OPT_VALS.get_or_init(|| {
+        let raw = OPTS.map(|(_, f)| read_opt_file(f).or_else(|| dock_default(f)));
+        let mut vals = raw.map(|v| v.unwrap_or(0));
+        vals[Opt::IslandRest as usize] = resolve_island_rest(
+            raw[Opt::IslandRest as usize],
+            raw[Opt::IslandSlim as usize],
+            raw[Opt::IslandKeepOpen as usize],
+        );
+        vals[Opt::Attention as usize] = attention::Mode::from_opt(vals[Opt::Attention as usize]) as u32;
+        vals.map(Into::into)
+    })
 }
 
 pub(crate) fn opt(o: Opt) -> u32 {
     opt_vals()[o as usize].load(Relaxed)
 }
 
+/// Windows-style Start's Recent layout. The original toggle saved 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub(crate) enum StartRecentLayout {
+    Off = 0,
+    Vertical = 1,
+    Horizontal = 2,
+}
+
+impl StartRecentLayout {
+    fn from_opt(value: u32) -> Self {
+        match value {
+            1 => Self::Vertical,
+            2 => Self::Horizontal,
+            _ => Self::Off,
+        }
+    }
+}
+
+pub(crate) fn start_recent_layout() -> StartRecentLayout {
+    StartRecentLayout::from_opt(opt(Opt::StartRecent))
+}
+
+#[cfg(test)]
+#[test]
+fn start_recent_layout_preserves_the_legacy_flag() {
+    use StartRecentLayout::*;
+    assert_eq!(StartRecentLayout::from_opt(0), Off);
+    assert_eq!(StartRecentLayout::from_opt(1), Vertical);
+    assert_eq!(StartRecentLayout::from_opt(2), Horizontal);
+    assert_eq!(StartRecentLayout::from_opt(3), Off);
+    assert_eq!([Off as u32, Vertical as u32, Horizontal as u32], [0, 1, 2]);
+}
+
 /// The air on each side of an app icon, in logical px, by the Spacing option: normal, tight, tighter, wide, very wide.
 /// The settings list shows them narrowest first.
 pub(crate) const SPACING_AIR: [i32; 5] = [8, 4, 6, 11, 14];
 
-fn spacing_air() -> i32 {
-    SPACING_AIR.get(opt(Opt::Spacing) as usize).copied().unwrap_or(SPACING_AIR[0])
+pub(crate) fn spacing_air() -> i32 {
+    let raw = opt(Opt::Spacing);
+    if (100..=130).contains(&raw) { return (raw - 100) as i32; }
+    SPACING_AIR.get(raw as usize).copied().unwrap_or(SPACING_AIR[0])
 }
 
 /// How much wider (or narrower) than normal an icon-only app button is, in logical px: both sides' air.
@@ -43,7 +121,7 @@ pub(crate) fn spacing_delta() -> i32 {
 
 /// The air on each side of an app icon, scaled: what `fit::compact_width` adds to the icon.
 pub(crate) fn icon_air() -> i32 {
-    sc(spacing_air() + if crate::dock() { 3 } else { 0 })
+    sc(spacing_air())
 }
 
 /// PrtSc and the island's Screenshot button share this choice. 1 selects an area, 2 captures the whole screen;
@@ -56,11 +134,12 @@ pub(crate) fn prtsc_region_of(set: u32) -> bool {
 }
 
 pub(crate) fn uncombine() -> bool {
-    opt(Opt::NeverCombine) != 0
+    opt(Opt::NeverCombine) != 0 || side_titles()
 }
 
-pub(super) fn show_labels() -> bool {
-    uncombine() && !vert()
+/// The wide side bar: a row with the title for every window.
+pub(crate) fn side_titles() -> bool {
+    opt(Opt::SideTitles) != 0 && vert()
 }
 
 pub(super) fn fit_mode() -> bool {
@@ -80,8 +159,29 @@ pub(crate) unsafe fn win_title(w: HWND) -> String {
 
 pub(crate) fn set_opt(o: Opt, v: u32) {
     opt_vals()[o as usize].store(v, Relaxed);
+    if matches!(o, Opt::Attention) {
+        let bar = BAR.load(Relaxed) as HWND;
+        if !bar.is_null() { unsafe { PostMessageW(bar, ATTENTION_CHANGED, 0, 0); } }
+    }
+    if matches!(o, Opt::DimIdle | Opt::DimStrength | Opt::DimDelay) {
+        let bar = BAR.load(Relaxed) as HWND;
+        if !bar.is_null() { unsafe { PostMessageW(bar, DIM_CHANGED, 0, 0); } }
+    }
     let f = appdata_file(OPTS[o as usize].1);
-    let _ = std::fs::write(f, v.to_string());
+    let _ = if v == 0 && dock_default(OPTS[o as usize].1).is_none() { std::fs::remove_file(f) } else { std::fs::write(f, v.to_string()) };
+    if matches!(o, Opt::NoDeviceBattery) { devbat::on_opt_change(v != 0); }
+    if matches!(o, Opt::StartProgram) { start_program::forget(); }
+    // The global reset uses the same setting path as the explicit Off choice.
+    if matches!(o, Opt::StartRecent) && StartRecentLayout::from_opt(v) == StartRecentLayout::Off {
+        crate::fly::clear_windows_recent();
+    }
+    // Clear legacy Dynamic Island files once the user saves the new rest setting so 0 is not overridden on next start.
+    if matches!(o, Opt::IslandRest) {
+        for legacy in [Opt::IslandSlim, Opt::IslandKeepOpen] {
+            opt_vals()[legacy as usize].store(0, Relaxed);
+            let _ = std::fs::remove_file(appdata_file(OPTS[legacy as usize].1));
+        }
+    }
 }
 
 /// Launches of the app called `name` (lower case). Shared with the search card, which counts its launches too.
@@ -193,5 +293,25 @@ mod tests {
         let order = [1, 2, 0, 3, 4].map(width);
         assert!(order.windows(2).all(|p| p[0] < p[1]), "{order:?}");
         assert!(SPACING_AIR.iter().all(|&a| a > 0));
+    }
+
+    #[test]
+    fn legacy_island_settings_migrate_when_new_files_are_absent() {
+        assert_eq!(resolve_island_rest(Some(1), Some(1), Some(1)), 1);
+        assert_eq!(resolve_island_rest(None, Some(1), None), ISLAND_REST_LINE);
+        assert_eq!(resolve_island_rest(None, Some(1), Some(1)), ISLAND_REST_LINE);
+        assert_eq!(resolve_island_rest(None, None, Some(1)), ISLAND_REST_PILL);
+        assert_eq!(resolve_island_rest(None, Some(0), Some(1)), ISLAND_REST_PILL);
+        assert_eq!(resolve_island_rest(None, Some(0), None), ISLAND_REST_LINE);
+        assert_eq!(resolve_island_rest(None, None, None), ISLAND_REST_LINE);
+    }
+}
+
+#[test]
+fn compact_defaults() {
+    for name in ["no-gear", "no-taskview", "no-device-battery", "no-search", "spacing"] {
+        let file = format!("topbar-{name}.txt");
+        assert!(OPTS.iter().any(|(_, f)| *f == file));
+        assert_eq!(dock_default(&file), Some(1));
     }
 }

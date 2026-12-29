@@ -2,7 +2,7 @@
 use super::*;
 use std::cell::RefCell;
 
-pub(super) const TINT: u8 = 27;
+pub(super) const TINT: u8 = 46;
 thread_local! {
     static TILES: RefCell<Vec<(RECT, u32, i32)>> = const { RefCell::new(Vec::new()) };
 }
@@ -68,7 +68,7 @@ mod tests {
     #[test]
     fn bubble_contrast() {
         assert_eq!(lift(0xff123456, 47), 0xff123456);
-        assert_eq!(lift(0, TINT.into()), 0x1b1b1b1b);
-        assert_eq!(lift(0x1b1b1b1b,43), 0x41414141);
+        assert_eq!(lift(0, TINT.into()), 0x2e2e2e2e);
+        assert_eq!(lift(0x2e2e2e2e,43), 0x51515151);
     }
 }

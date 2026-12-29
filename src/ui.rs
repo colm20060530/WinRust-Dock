@@ -135,7 +135,8 @@ pub(crate) const STARTING: usize = usize::MAX - 1; // JOB before apply() picks i
 
 pub(crate) const HEAD: u32 = rgb(16, 16, 16); // header and title bar
 const SIDE: u32 = rgb(24, 24, 24); // the step list
-const ON_ACCENT: u32 = rgb(12, 12, 12); // text and ticks on the accent colour
+const ACCENT: u32 = rgb(206, 66, 43);
+const ON_ACCENT: u32 = rgb(255, 255, 255); // text and ticks on the accent colour
 
 thread_local! {
     static PAGE: Cell<u8> = const { Cell::new(0) }; // 0 options, 1 components, 2 working, 3 done
@@ -195,7 +196,7 @@ pub(crate) fn reset_selection() {
         SELECTED[i].store(INSTALLED[i].load(Relaxed), Relaxed);
     }
     if !rows().any(|i| INSTALLED[i].load(Relaxed)) {
-        for i in rows() { SELECTED[i].store(PLUGINS[i].name == "topbar", Relaxed); }
+        for i in rows() { SELECTED[i].store(matches!(PLUGINS[i].name, "topbar" | "photoview"), Relaxed); }
     }
     INSTALL_MODE.set(ID_CUSTOM);
 }
@@ -237,18 +238,19 @@ fn card_box(k: usize) -> Box4 {
 /// The update mode lists only what it can update; a section with nothing in it is left out.
 fn lines() -> Vec<(u8, Option<usize>, Box4)> {
     let shown: Vec<usize> = if UPD_ONLY.get() { updatable().collect() } else { rows().collect() };
-    let (mut v, mut y) = (Vec::new(), LIST_TOP);
-    for g in 0..N_GROUPS {
-        let mine: Vec<usize> = shown.iter().copied().filter(|&i| PLUGINS[i].group == g).collect();
-        if mine.is_empty() {
-            continue;
-        }
-        v.push((g, None, [X0, y, X1, y + GROUP_H]));
-        y += GROUP_H;
-        for i in mine {
-            v.push((g, Some(i), [X0, y, X1, y + ROW_H]));
-            y += ROW_H;
-        }
+    // One hit map for paint and input. The taskbar occupies the bottom shelf.
+    let mut v = Vec::new();
+    let windows: Vec<_> = shown.iter().copied().filter(|&i| PLUGINS[i].name != "topbar").collect();
+    let bottom = NOTE_Y - 72.0;
+    let step = (bottom - LIST_TOP - 8.0) / windows.len().div_ceil(2).max(4) as f32;
+    for (k,&i) in windows.iter().enumerate() {
+        let x = X0 + 10.0 + (k%2) as f32 * ((X1-X0-10.0)/2.0);
+        let y = LIST_TOP + 10.0 + (k/2) as f32 * step;
+        let right = if k%2 == 1 || k+1 == windows.len() { X1-10.0 } else { (X1+X0)/2.0-5.0 };
+        v.push((PLUGINS[i].group,Some(i),[x,y,right,y+step-8.0]));
+    }
+    if let Some(i) = shown.into_iter().find(|&i| PLUGINS[i].name=="topbar") {
+        v.push((PLUGINS[i].group,Some(i),[X0+20.0,bottom+4.0,X1-20.0,NOTE_Y-12.0]));
     }
     v
 }
@@ -258,7 +260,7 @@ const DESC_X: f32 = X0 + 250.0; // the short description column
 
 /// Settings gear on the row of the plugin that has settings (topbar): (plugin index, box).
 fn gear_box() -> Option<(usize, Box4)> {
-    lines().into_iter().find_map(|(_, i, r)| i.filter(|&i| PLUGINS[i].settings).map(|i| (i, [DESC_X - 30.0, r[1] + 5.0, DESC_X - 6.0, r[3] - 5.0])))
+    lines().into_iter().find_map(|(_, i, r)| i.filter(|&i| PLUGINS[i].settings).map(|i| (i, [r[2]-68.0, r[1]+3.0,r[2]-39.0,r[1]+32.0])))
 }
 
 /// On/off switch inside the settings panel's first row.
@@ -469,7 +471,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         ui.text(label, [56.0, y, SIDE_W - 8.0, y + 38.0], 13.5, if cur { 600 } else { 400 }, fg, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
     if PAGE.get() == 0 {
-        ui.text(t!("Автообновление", "Auto update", zh: "自动更新"), update_box(w), 13.0, 600, if hot(ID_UPDATE) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        ui.text(t!("Проверить обновления", "Check for updates", zh: "检查更新"), update_box(w), 13.0, 600, if hot(ID_UPDATE) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     }
     ui.text(update::current(), [20.0, WIN_H - 48.0, SIDE_W - 12.0, WIN_H - 24.0], 12.0, 400, lerp(DIM, SIDE, 0.25), DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     ui.shape([SIDE_W, FOOT_Y, w, FOOT_Y + hair], 0.0, argb(BORDER, 255));
@@ -488,7 +490,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let admin = winrust_common::proc::elevated();
             let checks = [
                 (admin, if admin { t!("Права администратора есть", "Running as administrator", ja: "管理者として実行中", pt: "Executando como administrador", zh: "正以管理员身份运行", es: "Ejecutándose como administrador", de: "Als Administrator ausgeführt", fr: "Exécution en tant qu’administrateur", tr: "Yönetici olarak çalışıyor", tw: "正以系統管理員身分執行", ko: "관리자 권한으로 실행 중") } else { t!("Нет прав администратора: запустите от имени администратора", "Not an administrator: run the installer as administrator", ja: "管理者ではありません: 管理者として実行してください", pt: "Sem direitos de administrador: execute como administrador", zh: "没有管理员权限：请以管理员身份运行", es: "Sin permisos de administrador: ejecuta el instalador como administrador", de: "Kein Administrator: Starten Sie das Setup als Administrator", fr: "Vous n’êtes pas administrateur : relancez l’installeur en tant qu’administrateur", tr: "Yönetici izni yok: kurucuyu yönetici olarak aç", tw: "沒有系統管理員權限：請以系統管理員身分執行安裝程式", ko: "관리자 권한이 없습니다. 설치 프로그램을 관리자 권한으로 실행하세요.") }),
-                (true, t!("Точка восстановления создаётся, если включена защита системы", "A restore point is made if System Protection is on", ja: "システムの保護が有効なら復元ポイントを作成します", pt: "Um ponto de restauração é criado se a Proteção do Sistema estiver ativa", zh: "如果已开启系统保护，将创建还原点", es: "Se crea un punto de restauración si la Protección del sistema está activada", de: "Ein Wiederherstellungspunkt wird erstellt, wenn der Systemschutz aktiviert ist", fr: "Un point de restauration sera créé si la protection du système est activée", tr: "Sistem Koruması açıksa geri yükleme noktası oluşturulur", tw: "如果已開啟系統保護，將會建立還原點", ko: "시스템 보호가 켜져 있으면 복원 지점을 만듭니다.")),
+                (true, t!("Точка восстановления по выбору", "Optional restore point before installing", zh: "安装前可自行选择是否创建还原点")),
             ];
             for (k, (ok, text)) in checks.iter().enumerate() {
                 let y = 156.0 + k as f32 * 22.0;
@@ -533,7 +535,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 t!("Установить", "Install", ja: "インストール", pt: "Instalar", zh: "安装", es: "Instalar", de: "Installieren", fr: "Installer", tr: "Yükle", tw: "安裝", ko: "설치")
             };
             let off = mode == ID_RECOMMENDED && all_there;
-            button(&ui, primary_box(), label, if off { 3 } else { 0 }, hot(ID_MAIN));
+            button(&ui, primary_box(), if off { update_label() } else { label }, 0, hot(ID_MAIN));
         }
         1 => {
             let upd = UPD_ONLY.get();
@@ -544,24 +546,22 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             }
             let (to_rm, to_add) = diff();
             let gear = gear_box();
-            for (g, row, r) in lines() {
-                let Some(i) = row else {
-                    ui.text(group_name(g), [X0, r[1] + 6.0, X1, r[3]], 12.0, 700, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-                    continue;
-                };
+            ui.round([X0,LIST_TOP,X1,NOTE_Y-4.0],10.0,rgb(29,58,78),rgb(60,86,104));
+            for (_, row, r) in lines() {
+                let Some(i) = row else {continue};
                 let p = &PLUGINS[i];
-                let mid = (r[1] + r[3]) / 2.0;
-                if hot(ID_CHECK + i) {
-                    ui.shape(r, 0.0, argb(rgb(44, 44, 44), 255));
-                }
-                ui.shape([r[0], r[3] - hair, r[2], r[3]], 0.0, argb(rgb(48, 48, 48), 255));
+                let [x,y,right,bot]=r;
                 let on = if upd { PICK[i].load(Relaxed) } else { SELECTED[i].load(Relaxed) };
-                check(&ui, [X0 + 8.0, mid - 9.0, X0 + 26.0, mid + 9.0], on, !upd && locked(i));
-                ui.text_in(p.glyph, [X0 + 32.0, mid - 10.0, X0 + 50.0, mid + 10.0], 14.0, 400, tile_color(p.name), DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
-                let gb = gear.filter(|&(gi, _)| gi == i).map(|(_, gb)| gb);
-                ui.text(p.title.get(), [NAME_X, r[1], gb.map_or(DESC_X - 8.0, |b| b[0] - 4.0), r[3]], 13.5, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-                if let Some(gb) = gb {
-                    ui.text_in("\u{E713}", gb, 14.0, 400, if hot(ID_GEAR) { TEXT } else { DIM }, DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
+                let bg = if on {rgb(39,49,62)} else {rgb(51,57,65)};
+                let border = if hot(ID_CHECK+i) {TEXT} else if on {rgb(255,150,125)} else {rgb(104,119,132)};
+                ui.round(r,if p.name=="topbar" {13.0} else {6.0}, bg,border);
+                let gb = gear.filter(|&(gi,_)|gi==i).map(|(_,b)|b);
+                let end = gb.map_or(right-40.0,|b| b[0]-3.0);
+                ui.text_in(p.glyph,[x+7.0,y+5.0,x+31.0,y+30.0],15.0,400,tile_color(p.name),DT_CENTER|DT_SINGLELINE|DT_VCENTER,icons);
+                ui.text(p.title.get(),[x+35.0,y+4.0,end,y+31.0],13.0,600,TEXT,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+                check(&ui,[right-29.0,y+9.0,right-11.0,y+27.0],on,!upd && locked(i));
+                if let Some(gb)=gb {
+                    ui.text_in("\u{E713}",gb,15.0,400,if hot(ID_GEAR){TEXT}else{DIM},DT_CENTER|DT_VCENTER|DT_SINGLELINE,icons);
                 }
                 let installed = INSTALLED[i].load(Relaxed);
                 let status = if upd {
@@ -575,15 +575,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 } else {
                     None
                 };
-                let mut right = r[2] - 8.0;
-                if let Some((st, c)) = status {
-                    let sw = ui.width(st, 12.0, 400);
-                    ui.text(st, [right - sw - 2.0, r[1], right, r[3]], 12.0, 400, c, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-                    right -= sw + 14.0;
-                }
-                let desc = p.desc.get();
-                let short = desc.split(". ").next().unwrap_or(desc).trim_end_matches('.');
-                ui.text(short, [DESC_X, r[1], right, r[3]], 12.0, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                let (label,ink) = status.unwrap_or((p.desc.get(),rgb(196,207,218)));
+                ui.text(label,[x+12.0,y+30.0,right-10.0,bot-4.0],12.0,400,if ink==ACCENT {rgb(255,150,125)} else {ink},DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
             }
             // the hovered component's full description, else the status line
             match hover.filter(|&h| h >= ID_CHECK).map(|h| h - ID_CHECK) {
@@ -596,7 +589,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 if n_pick == 0 { (t!("Ничего не выбрано", "Nothing selected", ja: "未選択", pt: "Nada selecionado", zh: "未选择").to_string(), 3) } else { (tf!("Обновить ({n_pick})", "Update ({n_pick})", ja: "更新 ({n_pick})", pt: "Atualizar ({n_pick})", zh: "更新（{n_pick}）"), 0) }
             } else { match (to_rm.len(), to_add.len()) {
                 (0, 0) if n_inst == 0 => (t!("Ничего не выбрано", "Nothing selected", ja: "未選択", pt: "Nada selecionado", zh: "未选择", es: "No hay nada seleccionado", de: "Nichts ausgewählt", fr: "Aucun composant sélectionné", tr: "Hiçbir şey seçilmedi", tw: "未選取任何項目").to_string(), 3),
-                (0, 0) => ("—".to_string(), 0),
+                (0, 0) => (update_label().to_string(), 0),
                 (0, a) => (tf!("Установить ({a})", "Install ({a})", ja: "インストール ({a})", pt: "Instalar ({a})", zh: "安装（{a}）", es: "Instalar ({a})", de: "Installieren ({a})", fr: "Installer ({a})", tr: "Yükle ({a})", tw: "安裝（{a}）"), 0),
                 (r, 0) => (tf!("Удалить ({r})", "Remove ({r})", ja: "削除 ({r})", pt: "Remover ({r})", zh: "移除（{r}）", es: "Quitar ({r})", de: "Entfernen ({r})", fr: "Supprimer ({r})", tr: "Kaldır ({r})", tw: "移除（{r}）"), 2),
                 (r, a) => (tf!("Применить +{a} −{r}", "Apply +{a} −{r}", ja: "適用 +{a} −{r}", pt: "Aplicar +{a} −{r}", zh: "应用 +{a} −{r}", es: "Aplicar +{a} −{r}", de: "Anwenden +{a} −{r}", fr: "Appliquer +{a} −{r}", tr: "Uygula +{a} -{r}", tw: "套用 +{a} −{r}"), 0),
@@ -623,7 +616,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 let (a, b) = ((-0.3 + 1.3 * t).max(0.0), (1.3 * t).min(1.0));
                 let bw = bar[2] - bar[0];
                 ui.round([bar[0] + bw * a, bar[1], bar[0] + bw * b, bar[3]], 1.0, ACCENT, ACCENT);
-                (if all { t!("Возвращаются стандартные части Windows…", "Bringing the stock Windows parts back…", ja: "Windows 標準の部品を戻しています…", pt: "Trazendo de volta as partes originais do Windows…", zh: "正在恢复系统自带的 Windows 部件…", es: "Devolviendo las partes originales de Windows…", de: "Die Standardteile von Windows werden wiederhergestellt …", fr: "Restauration des composants Windows d’origine…", tr: "Windows'un kendi bileşenleri geri getiriliyor…", tw: "正在還原 Windows 原廠元件…").to_string() } else { t!("Подготовка и точка восстановления…", "Preparing and making a restore point…", ja: "準備と復元ポイントの作成中…", pt: "Preparando e criando um ponto de restauração…", zh: "正在准备并创建还原点…", es: "Preparando y creando un punto de restauración…", de: "Vorbereitung und Erstellen eines Wiederherstellungspunkts …", fr: "Préparation et création d’un point de restauration…", tr: "Hazırlanıyor ve geri yükleme noktası oluşturuluyor…", tw: "正在準備並建立還原點…").to_string() }, None)
+                (if all { t!("Возвращаются стандартные части Windows…", "Bringing the stock Windows parts back…", ja: "Windows 標準の部品を戻しています…", pt: "Trazendo de volta as partes originais do Windows…", zh: "正在恢复系统自带的 Windows 部件…", es: "Devolviendo las partes originales de Windows…", de: "Die Standardteile von Windows werden wiederhergestellt …", fr: "Restauration des composants Windows d’origine…", tr: "Windows'un kendi bileşenleri geri getiriliyor…", tw: "正在還原 Windows 原廠元件…").to_string() } else { t!("Подготовка…", "Preparing…", zh: "正在准备…").to_string() }, None)
             } else {
                 let q = pos.unwrap_or(0);
                 let f = (q as f32 + 0.5) / total as f32;
@@ -788,8 +781,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
             if !n_inst && inside(try_box()) {
                 return Some(ID_TRY);
             }
-            let off = INSTALL_MODE.get() == ID_RECOMMENDED && safe_steps().1;
-            (inside(primary_box()) && !off).then_some(ID_MAIN)
+            inside(primary_box()).then_some(ID_MAIN)
         }
         1 => {
             if gear_box().is_some_and(|(_, b)| inside(b)) {
@@ -801,7 +793,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
             if inside(back_box()) {
                 return Some(ID_BACK);
             }
-            let off = if UPD_ONLY.get() { picked().is_empty() } else { diff() == (vec![], vec![]) };
+            let off = if UPD_ONLY.get() { picked().is_empty() } else { !n_inst && diff() == (vec![], vec![]) };
             (inside(primary_box()) && !off).then_some(ID_MAIN)
         }
         3 => {
@@ -902,6 +894,25 @@ pub(crate) unsafe fn ask(hwnd: HWND, d: Dialog) {
     InvalidateRect(hwnd, null(), 0);
 }
 
+fn update_label() -> &'static str {
+    t!("Проверить обновления", "Check for updates", zh: "检查更新")
+}
+
+pub(crate) unsafe fn restore_choice(hwnd: HWND) -> Option<bool> {
+    let question = t!("Создать точку восстановления?", "Create a system restore point first?", zh: "是否先创建系统还原点？选择“否”将直接继续。");
+    match MessageBoxW(hwnd, wide(question).as_ptr(),wide("WinRust Dock").as_ptr(),MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) {
+        IDYES => Some(true), IDNO => Some(false), _ => None
+    }
+}
+
+unsafe fn install_job(hwnd: HWND, installing: bool, job: impl FnOnce() -> Result<String,String> + Send + 'static) {
+    let Some(restore) = (if installing {restore_choice(hwnd)} else {Some(false)}) else { return };
+    start(hwnd, STARTING, move || {
+        if restore { crate::install::checkpoint()?; }
+        job()
+    });
+}
+
 pub(crate) unsafe fn close_dialog(hwnd: HWND, run: bool) {
     let Some(d) = DIALOG.take() else { return };
     HOVER.set(None);
@@ -913,11 +924,11 @@ pub(crate) unsafe fn close_dialog(hwnd: HWND, run: bool) {
         Act::Rollback => start(hwnd, PLUGINS.len(), rollback),
         Act::InstallAll => {
             let h = hwnd as isize;
-            start(hwnd, STARTING, move || apply(h))
+            install_job(hwnd, !diff().1.is_empty(), move || apply(h))
         }
         Act::UpdatePicked => {
             let (h, steps) = (hwnd as isize, picked().into_iter().map(|i| (i, true)).collect());
-            start(hwnd, STARTING, move || apply_steps(h, steps, true))
+            install_job(hwnd, true, move || apply_steps(h, steps, true))
         }
     }
 }
@@ -959,11 +970,12 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             HOVER.set(None);
             repaint();
         }
+        (0, ID_MAIN) if safe_steps().1 => start(hwnd, STARTING, update::check_and_apply),
         (0, ID_MAIN) => {
             // Recommended: only the tools that replace nothing, no questions
             let steps = safe_steps().0.into_iter().map(|i| (i, true)).collect();
             let h = hwnd as isize;
-            start(hwnd, STARTING, move || apply_steps(h, steps, false));
+            install_job(hwnd, true, move || apply_steps(h, steps, false));
         }
         (0, ID_TRY) => {
             // its own process: the trial outlives this window and always puts the taskbar back
@@ -1014,6 +1026,7 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             }
             repaint();
         }
+        (1, ID_MAIN) if diff() == (vec![],vec![]) => start(hwnd, STARTING, update::check_and_apply),
         (1, ID_MAIN) => {
             let (rm, add) = diff();
             let mut text = String::new();
@@ -1029,9 +1042,6 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             // what the big ones change gets its own warning
             for &i in add.iter().filter(|&&i| PLUGINS[i].name == RUST_EXPLORER || !PLUGINS[i].bulk) {
                 text.push_str(&format!("\n\n{}: {}", PLUGINS[i].title.get(), PLUGINS[i].warn.get()));
-            }
-            if !add.is_empty() {
-                text.push_str(t!("\n\nТочка восстановления создаётся, если включена защита системы.", "\n\nA restore point is made if System Protection is on.", ja: "\n\nシステムの保護が有効なら復元ポイントを作成します。", pt: "\n\nUm ponto de restauração é criado se a Proteção do Sistema estiver ativa.", zh: "\n\n如果已开启系统保护，安装前会创建还原点。", es: "\n\nSe crea un punto de restauración si la Protección del sistema está activada.", de: "\n\nEin Wiederherstellungspunkt wird erstellt, wenn der Systemschutz aktiviert ist.", fr: "\n\nUn point de restauration est créé si la protection du système est activée.", tr: "\n\nSistem Koruması açıksa geri yükleme noktası oluşturulur.", tw: "\n\n如果已開啟系統保護，將會建立還原點。"));
             }
             let purge = add.iter().any(|&i| PLUGINS[i].name == "purge");
             let (title, ok, danger) = if purge {
@@ -1310,3 +1320,18 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     0
 }
 
+
+#[test]
+fn desktop_tiles_fit_without_overlap() {
+    let tiles = lines();
+    assert_eq!(tiles.len(), rows().count());
+    for (n, (_, i, r)) in tiles.iter().enumerate() {
+        assert!(r[0] >= X0 && r[2] <= X1 && r[1] >= LIST_TOP && r[3] <= NOTE_Y);
+        assert!(r[2] - r[0] >= 155. && r[3] - r[1] >= 54.);
+        for (_, j, b) in &tiles[..n] {
+            assert_ne!(i,j);
+            assert!(r[0] >= b[2] || r[2] <= b[0] || r[1] >= b[3] || r[3] <= b[1]);
+        }
+    }
+    assert_eq!(PLUGINS[tiles.last().unwrap().1.unwrap()].name, "topbar");
+}

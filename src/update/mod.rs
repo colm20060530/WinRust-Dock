@@ -1,5 +1,32 @@
 //! Local installation metadata only. Updates run only from the open installer.
 use crate::*;
+// Pinned DirectLook runtime. No shell registration, updater or login task.
+fn look_files() -> std::io::Result<[(&'static str, Vec<u8>); 2]> {
+    use std::io::Read;
+    use sha2::{Digest, Sha256};
+    let mut bytes = Vec::with_capacity(105690112);
+    flate2::read::GzDecoder::new(&include_bytes!("../../payload/directlook.gz")[..])
+        .take(105690113).read_to_end(&mut bytes)?;
+    if format!("{:x}", Sha256::digest(&bytes)) != "193970bf5452cfc9344e6e644446ac53ffd1c4fb4ba40c2bafd7a46b6cae3c28" {
+        return Err(std::io::Error::other("DirectLook checksum mismatch"));
+    }
+    Ok([("rustyfiles.exe", bytes), ("DirectLook-LICENSE.txt", include_bytes!("../../DirectLook-LICENSE.txt").to_vec())])
+}
+
+pub(crate) fn install_look(dir: &std::path::Path) -> Result<(), String> {
+    for (name, bytes) in look_files().map_err(|e| e.to_string())? {
+        let dst = dir.join(name);
+        if fs::read(&dst).is_ok_and(|v| v == bytes) { continue; }
+        let tmp = dir.join(format!("{}.{}.new", name, std::process::id()));
+        fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        if let Err(e) = fs::rename(&tmp, &dst) {
+            let _ = fs::remove_file(tmp);
+            return Err(e.to_string());
+        }
+    }
+    Ok(())
+}
+
 const ARP: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WinRust";
 
 fn home() -> PathBuf {
@@ -10,7 +37,7 @@ fn self_exe() -> PathBuf {
     home().join("WinRust.exe")
 }
 
-pub(crate) fn current() -> &'static str { "1.0.5" }
+pub(crate) fn current() -> &'static str { "1.0.6" }
 pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) {
         soft("WinRust", register_local());
@@ -73,6 +100,21 @@ pub(crate) fn apply_embedded() -> Result<(), String> {
     let work = program_files().join(format!("Dock-stage-{}", std::process::id()));
     fs::create_dir(&work).map_err(|e| e.to_string())?;
     let result = (|| -> std::io::Result<()> {
+        let folders = [rx_dir().join("rust-explorer.exe"), files_dir().join(FILES_EXE)];
+        if folders.iter().any(|p| p.is_file()) {
+            for (name, bytes) in look_files()? {
+                for exe in folders.iter().filter(|p| p.is_file()) {
+                    let dest = exe.with_file_name(name);
+                    if fs::read(&dest).is_ok_and(|v| v == bytes) { continue; }
+                    let tmp = work.join(format!("new-{}",changed.len()));
+                    let old = work.join(format!("old-{}",changed.len()));
+                    fs::write(&tmp, &bytes)?;
+                    if dest.try_exists()? { fs::rename(&dest, &old)?; }
+                    changed.push((dest.clone(),old));
+                    fs::rename(tmp,dest)?;
+                }
+            }
+        }
         for (name, bytes) in PAYLOAD {
             for dest in targets(name).into_iter().filter(|p| p.is_file()) {
                 if fs::read(&dest)? == bytes { continue; }
@@ -97,7 +139,9 @@ pub(crate) fn apply_embedded() -> Result<(), String> {
     if result.is_err() {
         let mut restored = true;
         for (dst, old) in changed.iter().rev() {
-            if fs::rename(old, dst).is_err() { restored = false; }
+            if old.exists() {
+                if fs::rename(old, dst).is_err() { restored = false; }
+            } else if dst.exists() && fs::remove_file(dst).is_err() { restored = false; }
         }
         if !restored { return Err(format!("请保留恢复目录 {}", work.display())); }
     }
@@ -131,6 +175,11 @@ fn download_release(dir: &Path) -> Result<String,String> {
     fetch(dir,"WinRust.exe","134217728")?;
     let exe=dir.join("WinRust.exe");
     if manifest::sha256_hex(&fs::read(&exe).map_err(|e|e.to_string())?) != hash.0 { return Err("安装器校验失败".into()); }
+    match unsafe { crate::ui::restore_choice(std::ptr::null_mut()) } {
+        Some(true) => crate::install::checkpoint()?,
+        Some(false) => (),
+        None => return Ok("已取消更新".into()),
+    }
     let status=Command::new(&exe).arg("--apply-dock-release").creation_flags(0x08000000).status().map_err(|e| e.to_string())?;
     if !status.success() { return Err("更新失败，请检查文件占用及安装日志。".into()); }
     let me=env::current_exe().map_err(|e|e.to_string())?;

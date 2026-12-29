@@ -7,11 +7,14 @@ pub(super) fn size(k: Kind) -> (i32, i32) {
     match k {
         Kind::Quick if crate::mac() => (QW, sl_top() + 44 * sliders() + Q_OUT + 6 + 60 + 10 + 36 + QM),
         Kind::Quick => (360, sl_top() + 44 * sliders() + OUTPUT_H + 12 + (MEDIA_H - 8) + 12 + 48),
+        Kind::Volume => draw::volume_size(),
         Kind::Cal if CAL_MINI.get() => (mz(CAL_W), mz(CAL_H)), // the month alone, from the island's date
-        Kind::Cal => (CAL_W, CAL_H + REM_H + NOTES_H),
+        Kind::Cal => (CAL_W, cal_metrics().total_h),
         Kind::Wifi => (360, wifi_rows().2),
+        Kind::Bt => (360, bt_rows().2),
         Kind::Start => (start_w(), start_h()),
         Kind::Menu => (mw(), menu_rows().1),
+        Kind::Tools => crate::fly::draw::tools_size(),
     }
 }
 
@@ -79,8 +82,8 @@ pub(super) fn order_file() -> std::path::PathBuf {
 
 // ---------- the Control Center of the glass style ----------
 //
-// Nine switches in two kinds of places. The first four are wide: an icon, the name and what it is set to (the Wi-Fi
-// network), and an arrow to its list where it has one. The other five are round buttons with the name under them.
+// Switches in two kinds of places. The first four are wide: an icon, the name and what it is set to (the Wi-Fi
+// network), and an arrow to its list where it has one. The others are round buttons with the name under them, five a row.
 // Under them one slider a row, the player, and the battery beside the gear. Everything is a lighter patch of the
 // same glass, never a solid slab. Any switch can be dragged to any place and takes that place's shape.
 const QW: i32 = 408; // the panel's width
@@ -91,16 +94,21 @@ const Q_ROUND_Y: i32 = QM + 2 * (60 + 8) + 2;
 const Q_OUT: i32 = 40; // the sound output's row under the volume slider
 /// The order when nothing was moved: Wi-Fi, Bluetooth, the hotspot and airplane mode wide; then energy saver, night
 /// light, accessibility, live captions and projecting.
-const Q_ORDER: [u8; TILES as usize] = [0, 1, 6, 2, 4, 7, 3, 5, 8, 9];
+const Q_ORDER: [u8; TILES as usize] = [0, 1, 6, 2, 4, 7, 3, 5, 8, 9, 10, 11];
 
 /// The sound output's capsule in the glass panel: `y` is the top of its row, right under the volume slider.
 pub(super) fn out_row(w: i32, y: i32) -> RECT {
     r(QM, y + 2, w - QM, y + 2 + 32)
 }
 
+/// Rows of round buttons on the glass panel.
+pub(super) fn round_rows(visible_count: usize) -> i32 {
+    visible_count.saturating_sub(4).div_ceil(5).max(1) as i32
+}
+
 /// The first slider's row.
 pub(super) fn sl_top() -> i32 {
-    if crate::mac() { Q_ROUND_Y + Q_ROUND.1 + 6 } else { 16 + TILE_DY * tile_rows_for(visible_tiles().len()) + 4 }
+    if crate::mac() { Q_ROUND_Y + Q_ROUND.1 * round_rows(visible_tiles().len()) + 6 } else { 16 + TILE_DY * tile_rows_for(visible_tiles().len()) + 4 }
 }
 
 /// Width and height of the tile in grid place `p`, unscaled.
@@ -162,17 +170,27 @@ pub(super) fn moved(mut o: [u8; TILES as usize], tile: u8, onto: u8) -> [u8; TIL
     o
 }
 
+thread_local! {
+    static ORDER_OXID: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
 pub(super) fn order() -> [u8; TILES as usize] {
-    ORDER.get().unwrap_or_else(|| {
-        let saved = std::fs::read_to_string(order_file()).unwrap_or_default();
-        let o = if crate::mac() { order_from(&saved, Q_ORDER) } else { parse_order(&saved) };
-        ORDER.set(Some(o));
-        o
-    })
+    let oxid = crate::mac();
+    if ORDER_OXID.get() == Some(oxid) {
+        if let Some(o) = ORDER.get() {
+            return o;
+        }
+    }
+    let saved = std::fs::read_to_string(order_file()).unwrap_or_default();
+    let o = if oxid { order_from(&saved, Q_ORDER) } else { parse_order(&saved) };
+    ORDER.set(Some(o));
+    ORDER_OXID.set(Some(oxid));
+    o
 }
 
 pub(super) fn set_order(o: [u8; TILES as usize]) {
     ORDER.set(Some(o));
+    ORDER_OXID.set(Some(crate::mac()));
     let f = order_file();
     let _ = f.parent().map(std::fs::create_dir_all);
     let _ = std::fs::write(f, o.map(|i| i.to_string()).join(" "));
@@ -185,7 +203,7 @@ pub(super) fn slot(p: usize) -> (i32, i32) {
     } else if p < 4 {
         (QM + (Q_WIDE.0 + 8) * (p % 2) as i32, QM + (Q_WIDE.1 + 8) * (p / 2) as i32)
     } else {
-        (QM + Q_ROUND.0 * (p as i32 - 4), Q_ROUND_Y)
+        (QM + Q_ROUND.0 * ((p as i32 - 4) % 5), Q_ROUND_Y + Q_ROUND.1 * ((p as i32 - 4) / 5))
     }
 }
 
@@ -241,8 +259,8 @@ pub(super) unsafe fn tiles_drawn() -> [(i32, i32); TILES as usize] {
                 (l as f32, tp as f32)
             }
         };
-        if grab.is_some_and(|g| g.0 as usize == id) {
-            *p = to;
+        if grab.is_some_and(|g| g.0 as usize == id) || !winrust_common::motion::enabled() {
+            *p = to; // the dragged tile follows the pointer; the rest snap into their places with animation effects off
         } else {
             *p = (glide(p.0, to.0, dt), glide(p.1, to.1, dt));
             if (p.0 - to.0).abs() > 0.3 || (p.1 - to.1).abs() > 0.3 {
