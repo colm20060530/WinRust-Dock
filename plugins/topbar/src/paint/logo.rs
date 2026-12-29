@@ -116,11 +116,9 @@ pub(crate) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
         let ink = CreateSolidBrush(0x00111111);
         let paper = CreateSolidBrush(0x00fefefe);
         for (tile, light) in dock_tiles(r, size, gap, crate::fly::is_open(crate::fly::Kind::Start) || crate::events::STOCK_START_OPEN.load(std::sync::atomic::Ordering::Relaxed)) {
-            let (face, edge) = if light { (paper,ink) } else { (ink,paper) };
-            pane(dc, tile, edge, cut);
-            if size > 2 {
-                pane(dc, RECT {left:tile.left+1,top:tile.top+1,right:tile.right-1,bottom:tile.bottom-1},face,(cut-1).max(0));
-            }
+            // Give both colours exactly the same solid silhouette. Opposite
+            // outlines visually displaced the two rows by a pixel.
+            pane(dc, tile, if light { paper } else { ink }, cut);
         }
         DeleteObject(ink);
         DeleteObject(paper);

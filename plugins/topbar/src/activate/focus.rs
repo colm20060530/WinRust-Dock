@@ -10,14 +10,6 @@ pub(crate) unsafe fn force_fg(hw: HWND) {
     winrust_common::fg::force(hw);
 }
 
-unsafe fn force_fg_restore(hw: HWND) {
-    winrust_common::fg::force_restore(hw);
-}
-
-unsafe fn force_fg_restore_async(hw: HWND) {
-    winrust_common::fg::force_restore_async(hw);
-}
-
 // Covers ShowWindowAsync / switch-thread lag so rapid clicks alternate cleanly without the GetDoubleClickTime() lockout (#1507).
 pub(super) const PENDING_MS: u32 = 250;
 
@@ -74,26 +66,19 @@ pub(crate) unsafe fn minimize(w: HWND) {
     }
 }
 
-/// Switches to a window (Alt+Tab, its button, a preview, a menu). A maximized one comes back maximized in a single step; any
-/// other minimized one goes through SwitchToThisWindow, the call Windows' own Alt+Tab makes: it activates and restores in one
-/// step. Restoring first and activating after made a fullscreen game get the foreground, lose it to the previous window and
-/// get it again; it then gave up on fullscreen (stayed black).
-/// Restoring, placing and activating another program's window wait until that program answers, and one that was busy
-/// (RustCord drawing, an app stuck for seconds) held the whole bar until then: those windows are switched to on a
-/// thread of their own. Only the newest request waits there, so clicks made meanwhile do not replay one after another.
-pub(crate) unsafe fn bring(w: HWND) {
-    switch_to(w, false);
-}
+/// Restore minimized targets once, keeping blocking work off the bar thread.
+pub(crate) unsafe fn bring(w: HWND) { switch_to(w, false); }
 
-/// The drag resting on an app button (#265): its app comes up the moment the drag settles there, and moving the file
-/// on to the next button switches just as fast. The same paths as `bring`, but `fast`: the restore of a minimized
-/// window is not confirmed on the bar's thread, because the confirmation spends up to ~120 ms asleep and the tick
-/// that runs the bring would stall the bar's own messages — the drag's too — for that long on every app.
-pub(crate) unsafe fn bring_fast(w: HWND) {
-    switch_to(w, true);
-}
+/// Drag hover skips the forced foreground fallback.
+pub(crate) unsafe fn bring_fast(w: HWND) { switch_to(w, true); }
 
 unsafe fn switch_to(w: HWND, fast: bool) {
+    let req_gen = SWITCH_GEN.fetch_add(1, Relaxed) + 1;
+    // Activate a visible target directly on the thread that received the click.
+    if IsIconic(w) == 0 && IsWindowVisible(w) != 0
+        && (GetForegroundWindow() == w || SetForegroundWindow(w) != 0) {
+        return;
+    }
     let mut pid = 0u32;
     GetWindowThreadProcessId(w, &mut pid);
     if pid == windows_sys::Win32::System::Threading::GetCurrentProcessId() {
@@ -102,7 +87,6 @@ unsafe fn switch_to(w: HWND, fast: bool) {
     // One worker thread per click instead of one shared serial queue: previously a single slow window
     // (IsHungAppWindow taking seconds, or a synchronous ShowWindow waiting on D3D restore) blocked every
     // click behind it, so clicking Helium after another busy window appeared to ignore the click.
-    let req_gen = SWITCH_GEN.fetch_add(1, Relaxed) + 1;
     let raw = w as usize;
     if std::thread::Builder::new().name("switch".into()).spawn(move || unsafe { bring_ex(raw as HWND, fast, req_gen) }).is_err() {
         bring_ex(w, fast, 0);
@@ -126,65 +110,43 @@ unsafe fn bring_ex(w: HWND, fast: bool, epoch: u64) {
     if IsWindow(w) == 0 || !latest() {
         return;
     }
-    // A visible window does not need a restore or a second activation.
-    if IsIconic(w) == 0 && IsWindowVisible(w) != 0 && latest()
-        && (GetForegroundWindow() == w || SetForegroundWindow(w) != 0) {
-        return;
-    }
-    if IsHungAppWindow(w) != 0 {
-        let _no_transitions = (IsIconic(w) != 0).then(|| winrust_common::fg::NoTransitions::new(w));
-        if IsIconic(w) != 0 {
-            ShowWindowAsync(w, SW_RESTORE);
-        }
-        if latest() {
-            SetForegroundWindow(w);
-        }
-        return;
-    }
-    // WPF_RESTORETOMAXIMIZED: the window was maximized before it was minimized, so it must come back maximized.
-    const RESTORE_TO_MAX: u32 = 0x0002;
-    let mut wp: WINDOWPLACEMENT = zeroed();
-    wp.length = size_of::<WINDOWPLACEMENT>() as u32;
-    let placed = GetWindowPlacement(w, &mut wp) != 0;
-    let was_iconic = IsIconic(w) != 0;
-    let remembered = take_maximized(w);
-    let was_max = was_iconic && (remembered || (placed && wp.flags & RESTORE_TO_MAX != 0));
-    if !latest() {
-        return;
-    }
-    if was_max && placed {
-        let _no_transitions = winrust_common::fg::NoTransitions::new(w);
-        if wp.rcNormalPosition.right > wp.rcNormalPosition.left && wp.rcNormalPosition.bottom > wp.rcNormalPosition.top {
-            let mut mi: MONITORINFO = zeroed();
-            mi.cbSize = size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
-                clamp_rect(&mut wp.rcNormalPosition, workspace(mi.rcWork, mi.rcMonitor));
-            }
-        }
-        wp.showCmd = 3; // SW_SHOWMAXIMIZED
-        if SetWindowPlacement(w, &wp) == 0 {
-            SwitchToThisWindow(w, 1);
-        }
-        nudge_repaint(w);
+    if IsIconic(w) == 0 {
         if GetForegroundWindow() != w && latest() {
             force_fg(w);
         }
-    } else if was_iconic {
-        if fast {
-            force_fg_restore_async(w);
-        } else {
-            force_fg_restore(w);
-        }
-        nudge_repaint(w);
-    } else if GetForegroundWindow() != w && latest() {
+        return;
+    }
+
+    // Let DWM compose the first frame. Forcing transitions off and invalidating
+    // the whole client on restore exposed stale Chromium video / empty frames.
+    let mut placement: WINDOWPLACEMENT = zeroed();
+    placement.length = size_of::<WINDOWPLACEMENT>() as u32;
+    let system_max = GetWindowPlacement(w, &mut placement) != 0 && placement.flags & 2 != 0;
+    if !latest() { return; }
+    let remembered = take_maximized(w);
+    if IsHungAppWindow(w) != 0 {
+        if latest() { ShowWindowAsync(w, restore_mode(remembered, system_max)); }
+        return;
+    }
+    if !latest() { return; }
+    ShowWindow(w, restore_mode(remembered, system_max));
+    if latest() && GetForegroundWindow() != w && SetForegroundWindow(w) == 0 && !fast && latest() {
         force_fg(w);
     }
 }
 
-/// Chromium/CEF windows restored from minimized sometimes come back unpainted (blank gray, #1787): ask for a repaint.
-unsafe fn nudge_repaint(w: HWND) {
-    use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
-    InvalidateRect(w, std::ptr::null(), 0);
+// SW_RESTORE honours WPF_RESTORETOMAXIMIZED. Only override it if Windows
+// lost that flag after the Dock minimized a maximized window.
+fn restore_mode(remembered: bool, system_max: bool) -> i32 {
+    if remembered && !system_max { SW_SHOWMAXIMIZED } else { SW_RESTORE }
+}
+
+#[test]
+fn restore_mode_respects_native_placement() {
+    assert_eq!(restore_mode(false,false), SW_RESTORE);
+    assert_eq!(restore_mode(true,false), SW_SHOWMAXIMIZED);
+    assert_eq!(restore_mode(false,true), SW_RESTORE);
+    assert_eq!(restore_mode(true,true), SW_RESTORE);
 }
 
 /// Restores and raises every window in a snap group together, bringing `focus` (if live) to the front last.
