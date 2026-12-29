@@ -154,6 +154,7 @@ pub(super) unsafe fn content_h(h: HWND) -> i32 {
 pub(super) unsafe fn goto(h: HWND, s: usize) {
     RESET_ARMED.set(false); // a reset that was asked for the last section stays behind
     if s != SEC.get() {
+        if s==about::SECTION {about::check(h);}
         SEC.set(s); FOCUS.set(None); SCROLL.set(0); ARMED.set(false);
         FIELD.with(|f| *f.borrow_mut() = None);
         COPIED.set(None);

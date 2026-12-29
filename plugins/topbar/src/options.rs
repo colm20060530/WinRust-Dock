@@ -39,6 +39,7 @@ fn resolve_island_rest(rest: Option<u32>, slim: Option<u32>, keep_open: Option<u
 fn dock_default(name: &str) -> Option<u32> {
     Some(match name {
         "topbar-app-icon-px.txt" => 28,
+        "topbar-spacing.txt" => 103, // 3 logical px per side
         "topbar-font-percent.txt" => 85,
         "topbar-hide-delay.txt" => 500,
         "topbar-navigation-icon-px.txt" => 24,
@@ -47,7 +48,7 @@ fn dock_default(name: &str) -> Option<u32> {
         "topbar-fit-content.txt" | "topbar-island-speed.txt" | "topbar-no-discord-count.txt" |
         "topbar-no-drag-snap.txt" | "topbar-no-gear.txt" | "topbar-no-power.txt" | "topbar-no-search.txt" |
         "topbar-no-start-pins.txt" | "topbar-no-store.txt" | "topbar-no-taskview.txt" | "topbar-no-toasts.txt" |
-        "topbar-prtsc-region.txt" | "topbar-shot-always.txt" | "topbar-spacing.txt" | "topbar-no-device-battery.txt" => 1,
+        "topbar-prtsc-region.txt" | "topbar-shot-always.txt" | "topbar-no-device-battery.txt" => 1,
         _ => return None,
     })
 }
@@ -309,7 +310,8 @@ mod tests {
 
 #[test]
 fn compact_defaults() {
-    for name in ["no-gear", "no-taskview", "no-device-battery", "no-search", "spacing"] {
+    assert_eq!(dock_default("topbar-spacing.txt"),Some(103));
+    for name in ["no-gear", "no-taskview", "no-device-battery", "no-search"] {
         let file = format!("topbar-{name}.txt");
         assert!(OPTS.iter().any(|(_, f)| *f == file));
         assert_eq!(dock_default(&file), Some(1));

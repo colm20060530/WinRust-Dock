@@ -18,7 +18,8 @@ thread_local! {
 }
 
 const NOTICE_MAX: usize = 5; // the bar keeps the newest five
-const NOTICE_MS: u64 = 8000; // a shot's time on the bar
+const NOTICE_MS: u64 = 2500;
+fn lifetime(video:bool)->u64 { if video {8000} else {NOTICE_MS} }
 
 /// What each button on the screenshot's notice does.
 #[derive(Clone, Copy, PartialEq)]
@@ -66,7 +67,7 @@ pub(super) unsafe fn notice_as(bar: HWND, path: &str, plain: String, video: bool
 /// Lays the notice's bar out again and starts its fade over.
 pub(super) unsafe fn arm(bar: HWND) {
     if show_tip(String::new(), crate::barmon::left() + crate::barmon::width() / 2, true) {
-        DEADLINE.set(Some(std::time::Instant::now() + std::time::Duration::from_millis(NOTICE_MS)));
+        DEADLINE.set(Some(std::time::Instant::now() + std::time::Duration::from_millis(lifetime(notice_video()))));
         HELD.set(None);
         SetTimer(bar, 6, 50, None); // timer 6 ticks the fade line (twice a second per cent: it slides, not steps) and, in the end, takes the bar away
     } else {
@@ -140,7 +141,7 @@ pub(crate) fn notice_data() -> (String, String, String, usize, usize) {
 /// 1.0 — just shown, 0.0 — fading out now: the line along the bar's bottom edge.
 pub(crate) fn notice_remaining() -> f32 {
     match DEADLINE.get() {
-        Some(t) => ((t - std::time::Instant::now()).as_millis() as f32 / NOTICE_MS as f32).clamp(0.0, 1.0),
+        Some(t) => ((t - std::time::Instant::now()).as_millis() as f32 / lifetime(notice_video()) as f32).clamp(0.0, 1.0),
         None => 1.0,
     }
 }
@@ -187,7 +188,7 @@ pub(crate) unsafe fn notice_tick(bar: HWND) {
         hide_tip(bar);
         return;
     }
-    if popups::pointer_on_tip() {
+    if notice_video() && popups::pointer_on_tip() {
         if let Some(t) = DEADLINE.get() {
             let (t, left) = hold(t, HELD.get(), std::time::Instant::now()); // the fade holds while the pointer rests on the bar
             DEADLINE.set(Some(t));
@@ -293,6 +294,11 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn screenshot_timeout_is_independent_of_video() {
+        assert_eq!(lifetime(false),2500);
+        assert_eq!(lifetime(true),8000);
+    }
     #[test]
     fn the_pointer_holds_the_countdown_and_adds_no_time() {
         let t0 = Instant::now();

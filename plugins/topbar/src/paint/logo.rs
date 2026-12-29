@@ -83,6 +83,13 @@ pub(crate) fn navigation_px(r: RECT) -> Option<i32> {
 }
 
 // Integer-exclusive edges keep the same centre and gap at fractional DPI.
+fn dock_metrics(slot: i32, icon: i32, scale: f32) -> (i32,i32) {
+    // Match the parity of the outer square, so both outside margins are identical.
+    let gap = ((scale.round() as i32).max(1)*2) + (slot & 1);
+    let side = ((icon - gap + 1)/2).clamp(1,((slot - gap - 2)/2).max(1));
+    (side,gap)
+}
+
 fn dock_tiles(r: RECT, side: i32, gap: i32, pressed: bool) -> [(RECT, bool); 4] {
     let step = side + gap;
     let x = r.left + (r.right - r.left - side - step) / 2;
@@ -104,9 +111,7 @@ unsafe fn pane(dc: HDC, r: RECT, brush: HBRUSH, cut: i32) {
 pub(crate) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
     if matches!(style(), Style::Dock | Style::Win98) {
         let slot = (r.right-r.left).min(r.bottom-r.top);
-        let gap = sc(2).max(2);
-        let size = win11_metrics(slot, navigation_px(r), display_scale(), 0.0, 0.0).0
-            .min(((slot-gap)/2).max(1));
+        let (size,gap) = dock_metrics(slot,icon_px(),display_scale());
         let cut = if style().square() || size < 7 { 0 } else { 2 };
         let ink = CreateSolidBrush(0x00111111);
         let paper = CreateSolidBrush(0x00fefefe);
@@ -211,6 +216,19 @@ unsafe fn win10_logo(dc: HDC, r: RECT, hover: f32, press: f32, in_orb: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dock_logo_margins_are_equal() {
+        for slot in 32..120 {
+            let (size,gap)=dock_metrics(slot,35,1.25);
+            let r=RECT {left:0,top:0,right:slot,bottom:slot};
+            let a=dock_tiles(r,size,gap,false);
+            assert_eq!(a[0].0.left,slot-a[3].0.right);
+            assert_eq!(a[0].0.top,slot-a[3].0.bottom);
+            assert_eq!(a[0].0.left,a[0].0.top);
+        }
+        assert_eq!(dock_metrics(56,35,1.25),(17,2));
+    }
 
     #[test]
     fn dock_start_is_centred_and_only_colours_flip() {

@@ -117,8 +117,12 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), rad);
             }
             if i == 0 {
-                // Windows logo in four tiles, lit from the top left; grows a little on hover, squeezes on click
-                start_logo(dc, r, th, tp);
+                // At the leading edge centre the logo on the square formed by the full Dock height.
+                // Preserve the button hit target and the positions of neighbouring apps.
+                let logo = if matches!(style(),Style::Dock | Style::Win98) && x <= sc(GEAR_X.0) && (x*2 + bw - h).abs() <= sc(8) {
+                    RECT { left:0, top:0, right:h, bottom:h }
+                } else { r };
+                start_logo(dc, logo, th, tp);
                 continue;
             }
             let ic = match b.pin {

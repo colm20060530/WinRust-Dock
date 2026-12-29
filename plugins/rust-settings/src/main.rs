@@ -152,6 +152,14 @@ fn main() {
             guard
         }
     } else { None };
+    if let Some(appdata)=std::env::var_os("APPDATA") {
+        let dir=std::path::PathBuf::from(&appdata).join("WinRust");
+        if std::fs::create_dir_all(&dir).is_ok() && std::fs::File::create_new(dir.join("dock-settings-initialized")).is_ok()
+            && !std::path::Path::new(&appdata).join("rust-explorer/window.txt").exists()
+            && let Ok(mut file)=std::fs::File::create_new(dir.join("settings-no-aurora.txt")) {
+            let _=std::io::Write::write_all(&mut file,b"1");
+        }
+    }
     audio::init();
     unsafe {
         let (mut token, mut input): (usize, windows_sys::Win32::Graphics::GdiPlus::GdiplusStartupInput) = (0, std::mem::zeroed());

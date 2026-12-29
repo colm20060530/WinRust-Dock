@@ -142,6 +142,9 @@ fn main() {
     } else {
         None
     };
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        init_dock_preferences(std::path::Path::new(&appdata));
+    }
     let new_window = winrust_common::launch::args().skip(1).any(|arg| arg == "--new-window");
     if !bin && !new_window && !desktop && single_marker().exists() && startup::hand_over_start() { return; }
     sh::init();
@@ -319,4 +322,36 @@ fn main() {
         }
     }
     undo::wait_for_deletes();
+}
+
+// Seed only an untouched profile. A later user toggle removes its marker; never recreate it.
+fn init_dock_preferences(root:&std::path::Path) {
+    let files=root.join("rust-explorer");
+    let desktop=root.join("WinRust");
+    let marker=files.join("dock-initialized");
+    if marker.exists() || files.join("window.txt").exists() || files.join("nav.txt").exists() || files.join("desktop-icons").exists(){return;}
+    if std::fs::create_dir_all(&files).is_err() || std::fs::create_dir_all(&desktop).is_err(){return;}
+    if std::fs::File::create_new(marker).is_err(){return;}
+    if std::fs::File::create_new(desktop.join("dock-settings-initialized")).is_ok()
+        && let Ok(mut f)=std::fs::File::create_new(desktop.join("settings-no-aurora.txt")) {
+        let _=std::io::Write::write_all(&mut f,b"1");
+    }
+    let _=std::fs::File::create_new(files.join("no-hover-preview"));
+    if let Ok(mut f)=std::fs::File::create_new(desktop.join("desktop-icons-hidden.txt")){
+        let _=std::io::Write::write_all(&mut f,b"1");
+    }
+}
+
+#[test]
+fn defaults_only_on_first_launch(){
+    let root=std::env::temp_dir().join(format!("dock-profile-test-{}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    init_dock_preferences(&root);
+    let hover=root.join("rust-explorer/no-hover-preview");
+    assert!(root.join("WinRust/settings-no-aurora.txt").is_file());
+    assert!(hover.is_file() && root.join("WinRust/desktop-icons-hidden.txt").is_file());
+    std::fs::remove_file(&hover).unwrap();
+    init_dock_preferences(&root);
+    assert!(!hover.exists());
+    std::fs::remove_dir_all(root).unwrap();
 }
