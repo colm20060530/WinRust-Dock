@@ -347,16 +347,13 @@ pub(super) unsafe extern "system" fn tip_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
         return 0;
     }
     let dc = wdc;
-    {
-        fill(dc, r, pal().line, sc(8));
-        fill(dc, RECT { left: 1, top: 1, right: r.right - 1, bottom: r.bottom - 1 }, pal().bg, sc(8));
-    }
+    fill(dc, r, 0x00070809, 0);
     let f = tip_font();
     let of = SelectObject(dc, f);
     SetBkMode(dc, TRANSPARENT as i32);
-    SetTextColor(dc, pal().text);
-    let mut tr = RECT { left: sc(8), top: sc(5), right: r.right - sc(8), bottom: r.bottom - sc(5) };
-    TIP.with_borrow(|s| DrawTextW(dc, wide(s).as_ptr(), -1, &mut tr, DT_LEFT | DT_NOPREFIX | DT_WORDBREAK));
+    SetTextColor(dc, 0xffffff);
+    let mut tr = RECT { left: sc(10), top: sc(6), right: r.right - sc(10), bottom: r.bottom - sc(6) };
+    TIP.with_borrow(|s| DrawTextW(dc, wide(s).as_ptr(), -1, &mut tr, DT_CENTER | DT_NOPREFIX | DT_WORDBREAK));
     SelectObject(dc, of);
     DeleteObject(f);
     EndPaint(hwnd, &ps);
@@ -452,12 +449,12 @@ pub(super) unsafe fn show_tip(s: String, cx: i32) -> bool {
     SelectObject(dc, of);
     DeleteObject(f);
     ReleaseDC(tw, dc);
-    let (w, h) = (r.right + sc(16), r.bottom + sc(10));
+    let (w, h) = (r.right + 2*sc(10), r.bottom + 2*sc(6));
     TIP.set(s);
     if mac() {
         SetWindowRgn(tw, null_mut(), 1);
     } else {
-        SetWindowRgn(tw, CreateRoundRectRgn(0, 0, w + 1, h + 1, rr(8), rr(8)), 1);
+        SetWindowRgn(tw, CreateRoundRectRgn(0, 0, w + 1, h + 1, h.min(sc(26)), h.min(sc(26))), 1);
     }
     mac_glass(tw);
     if vert() {
@@ -476,7 +473,7 @@ pub(super) unsafe fn show_tip(s: String, cx: i32) -> bool {
         return true;
     }
     let x = (cx - w / 2).min(GetSystemMetrics(SM_CXSCREEN) - w - sc(4)).max(sc(4));
-    SetWindowPos(tw, HWND_TOPMOST, x, if at_top() { bar_h() - bar_off() + sc(6) } else { bar_top() + bar_off() - h - sc(6) }, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(tw, HWND_TOPMOST, x, if at_top() { bar_h() - bar_off() + sc(6) } else { bar_top() + bar_off() - h - sc(3) }, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(tw, null(), 1);
     true
 }

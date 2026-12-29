@@ -162,12 +162,6 @@ pub fn context_menu(x: i32) {
     let mut ids: Vec<usize> = (0..items.len()).collect();
     // Oxid's own settings (a program next to the bar), above the bar's
     let glass = if crate::mac() { std::env::current_exe().ok().map(|p| p.with_file_name("oxid-settings.exe")).filter(|p| p.exists()) } else { None };
-    let op = i18n::style::bar_opacity();
-    if !crate::mac() {
-        // one click steps the bar through 100 / 85 / 70 / 55 / 40 %, no need to open the settings (the glass has its own)
-        items.insert(items.len() - 1, MItem::new(tf!("Прозрачность панели: {} % (сменить)", "Bar opacity: {} % (next)", ja: "バーの不透明度: {} % (次へ)", pt: "Opacidade da barra: {} % (próxima)", zh: "任务栏不透明度：{} %（切换）", op)));
-        ids.insert(ids.len() - 1, 6);
-    }
     if glass.is_some() {
         items.insert(5, MItem::new(t!("Настройки Oxid", "Oxid settings", ja: "Oxid の設定", pt: "Configurações do Oxid", zh: "Oxid 设置")));
         ids.insert(5, 50);
@@ -179,12 +173,6 @@ pub fn context_menu(x: i32) {
     menu(x, None, items, move |i| unsafe {
         let i = ids.get(i).copied().unwrap_or(usize::MAX);
         match i {
-            6 => {
-                let steps = [100u8, 85, 70, 55, 40];
-                let next = steps.iter().position(|&v| v == op).map_or(0, |k| (k + 1) % steps.len());
-                i18n::style::set_bar_opacity(steps[next]);
-                crate::settings::relook(false);
-            }
             0 => open(&wide("ms-settings:")),
             1 => open(&wide("ms-settings:personalization")),
             // with rtaskmgr-win32 installed this is our task manager; a full path because explorer.exe does not search PATH

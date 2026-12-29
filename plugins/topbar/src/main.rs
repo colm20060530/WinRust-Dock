@@ -77,6 +77,7 @@ mod touchpad;
 mod fullscreen;
 mod activate;
 mod paint;
+mod bubble;
 mod events;
 mod clock;
 mod appmenu;
@@ -864,16 +865,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 hide_tip(hwnd);
             }
         }
-        WM_TIMER if wp == 2 && mac_dock() => {
+        WM_TIMER if wp == 2 && dock() => {
             KillTimer(hwnd, 2);
             let h = HOT.get();
-            if h != NONE && !(h == SEARCH && mac::search().2) && !fly::any_open() {
+            if h != NONE && !(h == SEARCH && mac_dock() && mac::search().2) && !fly::any_open() {
                 if thumbs::preview_of() == h {
                     return 0; // back on the app whose previews are open: they say more than its name
                 }
                 thumbs::hide_preview(); // another app's
                 let cx = tip_cx(&bar_layout(hwnd), h);
-                show_tip(if h >= 0 { mac::label(h) } else { tip_text(h) }, cx);
+                let label = if h > 0 {
+                    let pin = BTNS.with_borrow(|b| b.get(h as usize).and_then(|b| b.pin));
+                    PINS.with_borrow(|pins| pin.and_then(|k| pins.get(k)).filter(|p| !p.file_manager)
+                        .and_then(|p| std::path::Path::new(&wstr_of(&p.lnk)).file_stem().map(|s| s.to_string_lossy().into_owned())))
+                        .unwrap_or_else(|| mac::label(h))
+                } else if h == 0 { mac::label(h) } else { tip_text(h) };
+                show_tip(label, cx);
                 if h >= 1 {
                     SetTimer(hwnd, 42, 900, None);
                 }
@@ -1048,7 +1055,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 KillTimer(hwnd, 42);
                 if h != NONE {
                     // the Mac shows an app's name at once; its windows' previews only when the pointer rests
-                    SetTimer(hwnd, 2, if mac_dock() { 380 } else { 450 }, None);
+                    SetTimer(hwnd, 2, if dock() { 280 } else { 450 }, None);
                 }
                 InvalidateRect(hwnd, null(), 0);
             }
@@ -1294,7 +1301,6 @@ fn main() {
         thread::spawn(fly::load_apps); // overlap the shortcut scan with reading tray preferences and pins
         // our own list once the user moved an icon; before that, what Windows 11 shows on its taskbar
         SHOWN.set(std::fs::read_to_string(appdata_file("topbar-tray.txt")).ok().map(|s| s.lines().map(str::to_string).collect()).or_else(windows_promoted));
-        load_pins();
         fly::init(GetModuleHandleW(null()));
         thread::spawn(winrust_common::eco::auto_loop); // efficiency mode for background CPU hogs while the Game profile is on
         thread::spawn(winrust_common::mem::auto_loop); // standby purge when memory runs short, switched on from the task manager's Speed page
@@ -1335,6 +1341,8 @@ fn main() {
         // window events for the shell (minimize target, HSHELL_FLASH): also next to explorer, whose taskbar we hide
         RegisterShellHookWindow(hwnd);
         hide_taskbar();
+        // Delay shell link resolution until the replacement owns the tray.
+        load_pins();
         lang::init(hwnd);
         refresh_lang();
         place(hwnd);
@@ -1348,7 +1356,13 @@ fn main() {
         shared::let_users_write();
         hist::init(hwnd);
         island::update(); // the Dynamic Island, when it is switched on
-        bar_anim(hwnd); // the bar slides in (it starts hidden above the screen)
+        if dock() && !i18n::style::autohide() && !FULLSCREEN.load(Relaxed) {
+            BAR_P.set(1.0);
+            bar_step(hwnd);
+            RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+        } else {
+            bar_anim(hwnd);
+        }
         mac::welcome(); // a first install of Oxid: its welcome page, once
         SetTimer(hwnd, 3, 250, None); // fullscreen watch
         windows_sys::Win32::UI::Accessibility::SetWinEventHook(0x000A, 0x000B, null_mut(), Some(snap_proc), 0, 0, 0); // EVENT_SYSTEM_MOVESIZESTART..END

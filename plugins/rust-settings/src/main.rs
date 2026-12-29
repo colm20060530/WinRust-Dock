@@ -95,7 +95,6 @@ enum Row {
     /// One row of the style gallery; like `Arrange`, every row draws its part of a two-row line of cards.
     Styles(u8),
     /// The colour circles, over two rows.
-    Swatches(u8),
     /// One of the four slots of the wallpaper's picture, drawn like `Arrange`.
     Preview(u8),
 }
@@ -164,7 +163,6 @@ enum Cmd {
     LiveOff,
     /// Asks for a video of the user's own and plays it.
     AddVideo,
-    ResetColors,
     DefaultApps,
     /// Defender's command line tool with these arguments.
     Defender(&'static [&'static str]),
@@ -325,7 +323,6 @@ enum Act {
     Cmd(Cmd),
     Arr(i32, i32),
     Gallery(i32, u8), // x and the gallery row
-    Swatch(i32),
     Wifi(wifi::Net),
     Adapter(String),
 }

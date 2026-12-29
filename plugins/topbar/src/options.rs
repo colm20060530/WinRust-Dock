@@ -43,7 +43,7 @@ pub(crate) fn spacing_delta() -> i32 {
 
 /// The air on each side of an app icon, scaled: what `fit::compact_width` adds to the icon.
 pub(crate) fn icon_air() -> i32 {
-    sc(spacing_air())
+    sc(spacing_air() + if crate::dock() { 3 } else { 0 })
 }
 
 /// PrtSc and the island's Screenshot button share this choice. 1 selects an area, 2 captures the whole screen;

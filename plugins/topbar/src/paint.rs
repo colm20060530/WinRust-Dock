@@ -469,8 +469,12 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
     dc
 }
 
+pub(super) fn dock_surface(dc: HDC) -> bool {
+    !dc.is_null() && INK_DC.get() == dc
+}
+
 pub(crate) fn clear_dock() -> bool {
-    dock() && i18n::style::bar_opacity() == 0
+    dock()
 }
 
 pub(super) fn bar_fonts_key(scale: f32, ui: &str, icon: &str, icon_size: u8) -> u64 {
@@ -483,7 +487,7 @@ pub(super) unsafe fn bar_fonts() -> [HFONT; 4] {
     let pct = match opt(Opt::FontPct) { 0 => 100, p => p as i32 }; // text only (#240)
     // the Oxid dock sizes its text and its symbols from its own height; the other styles: fixed text, symbols by the setting
     let (kt, kg) = if mac_dock() { mac::side() } else { (1.0, icon_size as f32 / 100.0) };
-    let transparent = dock() && i18n::style::bar_opacity() < 100;
+    let transparent = dock();
     let key = ((transparent as u64) << 63) ^ bar_fonts_key(SCALE.get(), ui_face(), winrust_common::style::icon_face(), icon_size) ^ pct as u64 ^ key_of((kt.to_bits(), kg.to_bits()));
     let [recent, older] = FONTS.get();
     if recent.1 == key {
@@ -580,6 +584,7 @@ pub(crate) unsafe fn present(hwnd: HWND, wdc: HDC, dc: HDC, bits: *mut u32, bg: 
     }
     // Alpha-zero pixels in a layered HWND pass clicks to the desktop.
     // Keep the lowest possible hit-testable alpha inside the Dock.
+    if dock() { bubble::finish(px, cr.right, cr.bottom); }
     if dock() && alpha == 0 {
         for p in px.iter_mut() { if *p >> 24 == 0 { *p = 0x01000000; } }
     }
@@ -591,7 +596,7 @@ pub(crate) unsafe fn present(hwnd: HWND, wdc: HDC, dc: HDC, bits: *mut u32, bg: 
 
 /// The background's alpha for the chosen bar opacity.
 pub(crate) fn bar_alpha() -> u8 {
-    (255 * i18n::style::bar_opacity() as u32 / 100) as u8
+    if dock() { bubble::TINT } else { 255 }
 }
 
 pub(super) unsafe fn paint(hwnd: HWND) {
@@ -619,7 +624,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         // the background (gradient, facets, hairlines) is the same every frame: drawn once per size / style, then copied
         if dock() {
             // A flat Dock needs no persistent full-width GDI background bitmap.
-            fill(dc, cr, pal().bg, 0);
+            fill(dc, cr, 0xffffff, 0);
         } else {
             BitBlt(dc, 0, 0, cr.right, h, bg_layer(wdc, cr), 0, 0, SRCCOPY);
         }
@@ -683,7 +688,10 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let act = b.wins.contains(&fg);
             let att = !act && FLASH.with_borrow(|f| b.wins.iter().any(|w| f.contains(w))); // flashing: lit until it is activated
             let (th, ta, tp) = (if lifted { 1.0 } else { hv(i as i32, hot == i as i32) }, hv(2000 + i as i32, act), press_t(i as i32));
-            if !clear_dock() && (th > 0.01 || ta > 0.01 || tp > 0.0) {
+            if dock() {
+                let a = if att { 65 } else { ((43.0 * th + 18.0 * tp).max(12.0 * ta)) as u32 };
+                bubble::tile(RECT { left: x-sc(1), right: x+bw+sc(1), top: sc(2), bottom: h-sc(2) }, a, sc(11));
+            } else if !clear_dock() && (th > 0.01 || ta > 0.01 || tp > 0.0) {
                 let base = if labeled { mix(pal().bg, pal().text, 0.05) } else { pal().bg };
                 fill(dc, r, mix(mix(mix(base, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), sc(8));
             } else if labeled && !clear_dock() {
@@ -743,7 +751,12 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     });
 
     // a hairline between the app buttons and the tray side
-    fill(dc, RECT { left: l.apps.0 - sc(5), top: mid - sc(9), right: l.apps.0 - sc(5) + 1, bottom: mid + sc(9) }, pal().line, 0);
+    if dock() {
+        let x = l.apps.0 - sc(5);
+        bubble::tile(RECT { left:x, top:mid-sc(15), right:x+1, bottom:mid+sc(15) }, 36, 0);
+    } else {
+        fill(dc, RECT { left: l.apps.0 - sc(5), top: mid - sc(9), right: l.apps.0 - sc(5) + 1, bottom: mid + sc(9) }, pal().line, 0);
+    }
 
     // tray apps
     let has_chevron = tray::chevron_shown();
@@ -779,7 +792,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     }
     let grp = RECT { left: tb.left + sc(lang_slot() + 2), top, right: tb.right, bottom: bot };
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
-    if !clear_dock() && (tg > 0.01 || pg > 0.0) {
+    if dock() {
+        bubble::tile(grp, (43.0*tg + 18.0*pg) as u32, sc(11));
+    } else if !clear_dock() && (tg > 0.01 || pg > 0.0) {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
     }
     let x = tb.left + sc(lang_slot());

@@ -10,7 +10,7 @@ fn self_exe() -> PathBuf {
     home().join("WinRust.exe")
 }
 
-pub(crate) fn current() -> &'static str { "1.0.4" }
+pub(crate) fn current() -> &'static str { "1.0.5" }
 pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) {
         soft("WinRust", register_local());

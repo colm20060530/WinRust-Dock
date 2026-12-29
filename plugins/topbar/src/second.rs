@@ -539,9 +539,9 @@ unsafe fn paint(hwnd: HWND) {
     SetBkMode(dc, TRANSPARENT as i32);
     let [f_txt, f_small, _, f_bold] = bar_fonts();
     let of = SelectObject(dc, f_txt);
-    fill(dc, cr, pal().bg, 0);
+    fill(dc, cr, if dock() { 0xffffff } else { pal().bg }, 0);
     let edge = if at_top() { cr.bottom - 1 } else { 0 };
-    fill(dc, RECT { left: 0, top: edge, right: cr.right, bottom: edge + 1 }, pal().line, 0);
+    if !dock() { fill(dc, RECT { left: 0, top: edge, right: cr.right, bottom: edge + 1 }, pal().line, 0); }
     let bg = background(bits, cr.right, cr.bottom);
 
     let (top, bot) = (sc(4), cr.bottom - sc(4));
@@ -560,7 +560,9 @@ unsafe fn paint(hwnd: HWND) {
             let labeled = crate::uncombine() && i > 0 && !away && !b.wins.is_empty() && bw > sc(60);
             let act = !away && b.wins.contains(&fg);
             let att = !act && FLASH.with_borrow(|f| b.wins.iter().any(|w| f.contains(w)));
-            if att {
+            if dock() {
+                bubble::tile(r, if att { 65 } else if hot == i as i32 { 43 } else if act { 12 } else { 0 }, sc(11));
+            } else if att {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8));
             } else if act {
                 fill(dc, r, mix(pal().active, pal().accent, 0.12), sc(8));

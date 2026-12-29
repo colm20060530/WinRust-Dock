@@ -158,7 +158,7 @@ pub(super) fn bar_h() -> i32 {
         return mac::bar_height();
     }
     let d = [-6, 0, 8][i18n::style::bar_size() as usize % 3]; // small / normal / large
-    if vert() { sc(60 + d) } else { sc(BAR_H + d) }
+    if vert() { sc(60 + d) } else { sc(BAR_H + d + if dock() { 3 } else { 0 }) }
 }
 
 pub(super) fn lang_slot() -> i32 {
