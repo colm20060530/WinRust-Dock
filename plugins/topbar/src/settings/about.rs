@@ -4,7 +4,7 @@ pub(super) const SECTION: usize = 5;
 
 pub(super) fn rows() -> Vec<Row> {
     let project = "https://github.com/colm20060530/WinRust-Dock";
-    let version = String::from("1.0.6");
+    let version = String::from("1.0.7");
     let copied = t!("Скопировано", "Copied", ar: "نُسخ", ja: "コピーしました", pt: "Copiado", zh: "已复制", es: "Copiado", de: "Kopiert", fr: "Copié", tr: "Kopyalandı", tw: "已複製", ko: "복사됨", uk: "Скопійовано");
     vec![
         head("WinRust"),

@@ -383,7 +383,7 @@ pub(crate) fn rx_install() -> Result<(), String> {
             trim_write(RX_SETUP_PENDING, 1)?;
         }
         let (fm, sh) = (rx_dir().join("rust-explorer.exe"), rx_dir().join("rs-shell.exe"));
-        crate::update::install_look(&rx_dir())?;
+        crate::update::retire_106_preview(&rx_dir());
         put(&d.join("rust-explorer.exe"), &fm)?;
         put(&d.join("rs-shell.exe"), &sh)?;
         // folders and drives opened by other programs, the desktop, Win+R: rust-explorer. DelegateExecute is emptied on purpose:
@@ -495,7 +495,7 @@ pub(crate) fn rx_uninstall() -> Result<(), String> {
     if has_snapshot {
         remove_snapshot?;
     }
-    i18n::proc::kill_exe(&rx_dir().join("rustyfiles.exe"));
+    crate::update::retire_106_preview(&rx_dir());
     let _ = fs::remove_dir_all(rx_dir());
     Ok(())
 }

@@ -279,7 +279,7 @@ pub(crate) fn files_install() -> Result<(), String> {
         let dst = files_dir().join(FILES_EXE);
         i18n::proc::kill_exe(&dst);
         fs::create_dir_all(files_dir()).map_err(|e| e.to_string())?;
-        crate::update::install_look(&files_dir())?;
+        crate::update::retire_106_preview(&files_dir());
         put(&d.join("rust-explorer.exe"), &dst)?;
         soft("WinRust Explorer", shortcut(&start_lnk("WinRust Explorer"), &dst, ""));
         Ok(())
@@ -287,7 +287,7 @@ pub(crate) fn files_install() -> Result<(), String> {
 }
 
 pub(crate) fn files_uninstall() -> Result<(), String> {
-    i18n::proc::kill_exe(&files_dir().join("rustyfiles.exe"));
+    crate::update::retire_106_preview(&files_dir());
     tool_remove(FILES_EXE, &files_dir(), Some("WinRust Explorer"));
     Ok(())
 }

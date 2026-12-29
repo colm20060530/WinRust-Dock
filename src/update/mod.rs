@@ -1,30 +1,21 @@
 //! Local installation metadata only. Updates run only from the open installer.
 use crate::*;
-// Pinned DirectLook runtime. No shell registration, updater or login task.
-fn look_files() -> std::io::Result<[(&'static str, Vec<u8>); 2]> {
-    use std::io::Read;
+// Only retire the two exact files shipped with Dock 1.0.6, never an independent install.
+pub(crate) fn retire_106_preview(dir: &std::path::Path) {
     use sha2::{Digest, Sha256};
-    let mut bytes = Vec::with_capacity(105690112);
-    flate2::read::GzDecoder::new(&include_bytes!("../../payload/directlook.gz")[..])
-        .take(105690113).read_to_end(&mut bytes)?;
-    if format!("{:x}", Sha256::digest(&bytes)) != "193970bf5452cfc9344e6e644446ac53ffd1c4fb4ba40c2bafd7a46b6cae3c28" {
-        return Err(std::io::Error::other("DirectLook checksum mismatch"));
-    }
-    Ok([("rustyfiles.exe", bytes), ("DirectLook-LICENSE.txt", include_bytes!("../../DirectLook-LICENSE.txt").to_vec())])
-}
-
-pub(crate) fn install_look(dir: &std::path::Path) -> Result<(), String> {
-    for (name, bytes) in look_files().map_err(|e| e.to_string())? {
-        let dst = dir.join(name);
-        if fs::read(&dst).is_ok_and(|v| v == bytes) { continue; }
-        let tmp = dir.join(format!("{}.{}.new", name, std::process::id()));
-        fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        if let Err(e) = fs::rename(&tmp, &dst) {
-            let _ = fs::remove_file(tmp);
-            return Err(e.to_string());
+    for (name, len, digest) in [
+        ("rustyfiles.exe",105690112u64,"193970bf5452cfc9344e6e644446ac53ffd1c4fb4ba40c2bafd7a46b6cae3c28"),
+        ("DirectLook-LICENSE.txt",1082,"38d886dd688e01bb99f248997323abeac0643f801de267d841d019d1b9741179"),
+    ] {
+        let path = dir.join(name);
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len()==len) {continue}
+        let Ok(mut file) = fs::File::open(&path) else {continue};
+        let mut hash = Sha256::new();
+        if std::io::copy(&mut file,&mut hash).is_ok() && format!("{:x}",hash.finalize())==digest {
+            drop(file);
+            let _ = fs::remove_file(path);
         }
     }
-    Ok(())
 }
 
 const ARP: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WinRust";
@@ -37,7 +28,7 @@ fn self_exe() -> PathBuf {
     home().join("WinRust.exe")
 }
 
-pub(crate) fn current() -> &'static str { "1.0.6" }
+pub(crate) fn current() -> &'static str { "1.0.7" }
 pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) {
         soft("WinRust", register_local());
@@ -100,21 +91,6 @@ pub(crate) fn apply_embedded() -> Result<(), String> {
     let work = program_files().join(format!("Dock-stage-{}", std::process::id()));
     fs::create_dir(&work).map_err(|e| e.to_string())?;
     let result = (|| -> std::io::Result<()> {
-        let folders = [rx_dir().join("rust-explorer.exe"), files_dir().join(FILES_EXE)];
-        if folders.iter().any(|p| p.is_file()) {
-            for (name, bytes) in look_files()? {
-                for exe in folders.iter().filter(|p| p.is_file()) {
-                    let dest = exe.with_file_name(name);
-                    if fs::read(&dest).is_ok_and(|v| v == bytes) { continue; }
-                    let tmp = work.join(format!("new-{}",changed.len()));
-                    let old = work.join(format!("old-{}",changed.len()));
-                    fs::write(&tmp, &bytes)?;
-                    if dest.try_exists()? { fs::rename(&dest, &old)?; }
-                    changed.push((dest.clone(),old));
-                    fs::rename(tmp,dest)?;
-                }
-            }
-        }
         for (name, bytes) in PAYLOAD {
             for dest in targets(name).into_iter().filter(|p| p.is_file()) {
                 if fs::read(&dest)? == bytes { continue; }
@@ -145,6 +121,7 @@ pub(crate) fn apply_embedded() -> Result<(), String> {
         }
         if !restored { return Err(format!("请保留恢复目录 {}", work.display())); }
     }
+    if result.is_ok() { for dir in [rx_dir(),files_dir()] { retire_106_preview(&dir); } }
     // Executables still mapped by Windows stay in this protected directory until next login.
     let _ = fs::remove_dir_all(work);
     result.map_err(|e| e.to_string())

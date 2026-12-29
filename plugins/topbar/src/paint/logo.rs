@@ -82,22 +82,43 @@ pub(crate) fn navigation_px(r: RECT) -> Option<i32> {
     app_icon::navigation_px(opt(Opt::NavigationIconPx), display_scale(), (r.right - r.left).min(r.bottom - r.top))
 }
 
+// Integer-exclusive edges keep the same centre and gap at fractional DPI.
+fn dock_tiles(r: RECT, side: i32, gap: i32, pressed: bool) -> [(RECT, bool); 4] {
+    let step = side + gap;
+    let x = r.left + (r.right - r.left - side - step) / 2;
+    let y = r.top + (r.bottom - r.top - side - step) / 2;
+    [(0,0),(1,0),(0,1),(1,1)].map(|(i,j)| {
+        let (left,top) = (x + i*step, y + j*step);
+        (RECT { left, top, right:left+side, bottom:top+side }, (i == j) ^ pressed)
+    })
+}
+
+// Mirror pixel corners on both axes. Avoid independently rasterised antialiased arcs.
+unsafe fn pane(dc: HDC, r: RECT, brush: HBRUSH, cut: i32) {
+    let rect = |dx,dy| RECT {left:r.left+dx, right:r.right-dx, top:r.top+dy, bottom:r.bottom-dy};
+    FillRect(dc, &rect(0,cut), brush);
+    if cut > 0 { FillRect(dc, &rect(cut,0), brush); }
+    if cut == 2 { FillRect(dc, &rect(1,1), brush); }
+}
+
 pub(crate) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
-    // Two porcelain panes and two ink panes, each with a contrasting keyline.
     if matches!(style(), Style::Dock | Style::Win98) {
         let slot = (r.right-r.left).min(r.bottom-r.top);
-        let (size, gap) = win11_metrics(slot, navigation_px(r), display_scale(), 0.0, press);
-        let step = size + gap.max(sc(2));
-        let left = (r.left+r.right-size-step)/2;
-        let top = (r.top+r.bottom-size-step)/2;
-        for (dx,dy) in [(0,0),(1,0),(0,1),(1,1)] {
-            let (x,y) = (left+dx*step, top+dy*step);
-            let (ink, paper) = (0x00111111, 0x00fefefe);
-            let (face, edge) = if (dx == dy) ^ (press > 0.0) { (ink,paper) } else { (paper,ink) };
-            let rad = if style().square() { 0 } else { sc(5) };
-            fill(dc, RECT { left:x, top:y, right:x+size, bottom:y+size }, edge, rad);
-            if size > 2 { fill(dc, RECT { left:x+1, top:y+1, right:x+size-1, bottom:y+size-1 }, face, (rad-2).max(0)); }
+        let gap = sc(2).max(2);
+        let size = win11_metrics(slot, navigation_px(r), display_scale(), 0.0, 0.0).0
+            .min(((slot-gap)/2).max(1));
+        let cut = if style().square() || size < 7 { 0 } else { 2 };
+        let ink = CreateSolidBrush(0x00111111);
+        let paper = CreateSolidBrush(0x00fefefe);
+        for (tile, light) in dock_tiles(r, size, gap, press > 0.0) {
+            let (face, edge) = if light { (paper,ink) } else { (ink,paper) };
+            pane(dc, tile, edge, cut);
+            if size > 2 {
+                pane(dc, RECT {left:tile.left+1,top:tile.top+1,right:tile.right-1,bottom:tile.bottom-1},face,(cut-1).max(0));
+            }
         }
+        DeleteObject(ink);
+        DeleteObject(paper);
         return;
     }
     match resolve_start_logo(opt(Opt::StartLogo), win7()) {
@@ -190,6 +211,23 @@ unsafe fn win10_logo(dc: HDC, r: RECT, hover: f32, press: f32, in_orb: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dock_start_is_centred_and_only_colours_flip() {
+        for slot in 35..81 {
+            let r = RECT {left:4,top:6,right:4+slot,bottom:6+slot+1};
+            let idle = dock_tiles(r,14,3,false);
+            assert_eq!(idle.map(|(_,v)|v), [true,false,false,true]);
+            assert_eq!(idle[1].0.left-idle[0].0.right,3);
+            assert_eq!(idle[2].0.top-idle[0].0.bottom,3);
+            assert!(((idle[0].0.left-r.left)-(r.right-idle[3].0.right)).abs()<=1);
+            assert!(((idle[0].0.top-r.top)-(r.bottom-idle[3].0.bottom)).abs()<=1);
+            for ((a,l),(b,m)) in idle.into_iter().zip(dock_tiles(r,14,3,true)) {
+                assert_ne!(l,m);
+                assert_eq!((a.left,a.top,a.right,a.bottom),(b.left,b.top,b.right,b.bottom));
+            }
+        }
+    }
 
     #[test]
     fn resolve_start_logo_dispatches_all_modes_and_out_of_range() {

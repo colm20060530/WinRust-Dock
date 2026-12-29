@@ -245,7 +245,7 @@ pub fn toggle_pause() -> bool {
 mod archive;
 mod copy;
 mod delete;
-mod tar_rar;
+pub(crate) mod tar_rar;
 mod under;
 mod volume;
 mod walk;

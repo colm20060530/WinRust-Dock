@@ -179,3 +179,14 @@ fn links_left_out(n: u32) -> String {
 #[cfg(test)]
 #[path = "tar_rar_tests.rs"]
 mod tests;
+
+pub(crate) fn preview(path:&Path)->Result<String,String>{
+    let r=Reader::open(path,true)?;
+    let mut s=String::new();
+    for _ in 0..3000{
+        let Some(e)=r.next()? else{break};
+        if let Some(name)=unsafe{text((r.0.archive_entry_pathname_w)(e))}{s.push_str(&name);s.push('\n');}
+        if s.len()>750000{break}
+    }
+    Ok(s)
+}

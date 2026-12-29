@@ -55,7 +55,14 @@ fn is_pic(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+fn preview() -> bool { std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--dock-preview")) }
+
 fn open(hwnd: HWND, path: &Path) {
+    if preview() {
+        APP.with_borrow_mut(|a| (a.files,a.idx)=(vec![path.to_path_buf()],0));
+        load(hwnd);
+        return;
+    }
     let Some(dir) = path.parent() else { return };
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| is_pic(p)).collect();
     files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
@@ -230,6 +237,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 open(hwnd, Path::new(&String::from_utf16_lossy(&buf[..n])));
                 0
             }
+            WM_TIMER if wp==107 => {
+                KillTimer(hwnd,107);
+                if IsWindowVisible(hwnd)==0 {ShowWindow(hwnd,SW_SHOW);}
+                0
+            }
             WM_IMG => {
                 let (g, r) = *Box::from_raw(lp as *mut (u32, Result<decode::Img, String>));
                 if g == GEN.load(Relaxed) {
@@ -242,6 +254,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     });
                     InvalidateRect(hwnd, null(), 0);
                     title(hwnd);
+                    if preview() {
+                        KillTimer(hwnd,107);
+                        if IsWindowVisible(hwnd)==0 { ShowWindow(hwnd,SW_SHOW); UpdateWindow(hwnd); }
+                    }
                 }
                 0
             }
@@ -294,6 +310,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_KEYDOWN => {
                 match wp as u16 {
+                    VK_SPACE if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--dock-preview")) => {
+                        if lp & (1 << 30) == 0 { DestroyWindow(hwnd); }
+                    }
                     VK_ESCAPE => {
                         DestroyWindow(hwnd);
                     }
@@ -301,7 +320,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     VK_LEFT | VK_BACK | VK_PRIOR => go(hwnd, |i, _| i.saturating_sub(1)),
                     VK_HOME => go(hwnd, |_, _| 0),
                     VK_END => go(hwnd, |_, n| n.saturating_sub(1)),
-                    VK_DELETE => delete_current(hwnd),
+                    VK_DELETE if std::env::args_os().nth(2).as_deref() != Some(std::ffi::OsStr::new("--dock-preview")) => delete_current(hwnd),
                     0x52 => {
                         // R: a quarter turn right (Shift: left); the view fits again
                         let cw = GetKeyState(VK_SHIFT as i32) >= 0;
@@ -339,14 +358,14 @@ fn main() {
         decode::com_init();
         SetProcessDPIAware();
         let (inst, class) = (GetModuleHandleW(null()), wide("WinRustPhoto"));
-        let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: null_mut(), hCursor: LoadCursorW(null_mut(), IDC_ARROW), hbrBackground: null_mut(), lpszMenuName: null(), lpszClassName: class.as_ptr() };
+        let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: LoadIconW(inst, 1 as _), hCursor: LoadCursorW(null_mut(), IDC_ARROW), hbrBackground: null_mut(), lpszMenuName: null(), lpszClassName: class.as_ptr() };
         RegisterClassW(&wc);
         let p = winrust_common::place::centered(1280, 800);
         let hwnd = CreateWindowExW(0, class.as_ptr(), wide(winrust_common::t!("Просмотр фото", "Photo viewer", ja: "フォト ビューアー", pt: "Visualizador de fotos", zh: "图片查看器", es: "Visor de fotos", de: "Fotoanzeige", fr: "Visionneuse de photos", tr: "Fotoğraf görüntüleyici", tw: "相片檢視器")).as_ptr(), WS_OVERLAPPEDWINDOW, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
         if hwnd.is_null() { return; }
         winrust_common::icons::apply(hwnd, 1);
         frame::apply(hwnd);
-        ShowWindow(hwnd, SW_SHOW);
+        if !preview() || SetTimer(hwnd,107,160,None)==0 {ShowWindow(hwnd, SW_SHOW);}
         if let Some(p) = std::env::args_os().nth(1) {
             open(hwnd, Path::new(&p));
         }
