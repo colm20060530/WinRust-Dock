@@ -65,7 +65,10 @@ BEGIN
 END
 '''
  (tmp/'v.rc').write_text(code,encoding='ascii')
- subprocess.run([rc,'/nologo','v.rc'],cwd=tmp,check=True)
+ if Path(rc).is_file():
+  subprocess.run([rc,'/nologo','v.rc'],cwd=tmp,check=True)
+ else:
+  subprocess.run(['windres.exe','-i','v.rc','-O','res','-o','v.res'],cwd=tmp,check=True)
  res=(tmp/'v.res').read_bytes()
  n,h=struct.unpack_from('<II',res,32)
  data=res[32+h:32+h+n]

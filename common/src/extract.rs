@@ -201,7 +201,8 @@ fn strip_tags(xml: &str, out: &mut String) {
     }
 }
 
-#[link(name = "query")]
+#[cfg_attr(target_env = "gnu", link(name = "query", kind = "raw-dylib"))]
+#[cfg_attr(not(target_env = "gnu"), link(name = "query"))]
 unsafe extern "system" {
     fn LoadIFilter(path: *const u16, outer: *mut c_void, filter: *mut *mut *const FilterVtbl) -> i32;
 }

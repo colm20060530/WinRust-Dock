@@ -271,7 +271,8 @@ pub(super) fn claim_desktop_instance() -> Option<DesktopGuard> {
     // SetParent (UIPI, #840): start a session-user `--desktop` instead, and let this elevated one exit. When there
     // is no non-elevated token or the relaunch does not start, this process carries on as the desktop.
     let marked = winrust_common::launch::args().skip(1).any(|a| a == SESSION_USER_ARG);
-    if hand_over_to_session_user(winrust_common::proc::elevated(), marked, winrust_common::launch::has_session_user_token)
+    if !winrust_common::launch::dock_admin_mode()
+        && hand_over_to_session_user(winrust_common::proc::elevated(), marked, winrust_common::launch::has_session_user_token)
         && let Ok(exe) = std::env::current_exe()
         && winrust_common::launch::executable_args(&exe, &["--desktop", SESSION_USER_ARG])
     {

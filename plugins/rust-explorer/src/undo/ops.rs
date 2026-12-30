@@ -48,6 +48,9 @@ pub(crate) fn shell_paste(h: HWND, cut: bool, paths: &[PathBuf], dir: &Path) -> 
             }
         }
         sh::Outcome::Cancelled | sh::Outcome::Failed(_) => {
+            if let sh::Outcome::Failed(ref error) = outcome {
+                warn(h, &format!("{}\n{error}", dir.display()));
+            }
             // A failed or cancelled operation may have completed part of the batch before it stopped.
             if plan.iter().any(|(src, dst)| fs::symlink_metadata(dst).is_ok() || (cut && fs::symlink_metadata(src).is_err())) {
                 record_unsupported();

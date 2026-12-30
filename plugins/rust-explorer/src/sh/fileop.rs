@@ -3,6 +3,13 @@ use windows::{core::*, Win32::{Foundation::*, System::{Com::*, DataExchange::Reg
 use winrust_common::t;
 use super::{Op, Outcome, DeleteResult, Deleted, DeleteSink, failed, finish, perform, is_portable, portable::ITEMS, clip::{Pidls, preferred_drop_effect}, rename_sink::{self, RenameSink, Report}};
 
+// Keep the file-operation object in the elevated manager for paste, drag,
+// undo, rename and recycle. Keep shell conflict and cancellation handling.
+fn file_operation() -> Result<IFileOperation> {
+    let context = if winrust_common::proc::elevated() { CLSCTX_INPROC_SERVER } else { CLSCTX_ALL };
+    unsafe { CoCreateInstance(&FileOperation, None, context) }
+}
+
 pub(super) fn wide(p: &PathBuf) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
 
 /// The shell item of a path: a file, or something on a phone (listed before).
@@ -42,7 +49,7 @@ pub fn paste_items(h: *mut c_void, to: &PathBuf) -> Outcome {
 pub(super) fn paste_data_object(h: HWND, data: &IDataObject, to: &PathBuf) -> Result<bool> {
     unsafe {
         let dest = item(to)?;
-        let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        let fo: IFileOperation = file_operation()?;
         fo.SetOwnerWindow(h)?;
         fo.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR)?; // a taken name is asked about, like Explorer (#433)
         if fo.CopyItems(data, &dest).is_ok() {
@@ -137,7 +144,7 @@ pub fn test_provider_conflicts(dir: &PathBuf, files: &[PathBuf]) -> Option<Vec<b
 pub fn fileop(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf) -> Outcome {
     unsafe {
         let run = || -> Result<IFileOperation> {
-            let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            let fo: IFileOperation = file_operation()?;
             fo.SetOwnerWindow(HWND(h))?;
             fo.SetOperationFlags(match op {
                 Op::Erase => FILEOPERATION_FLAGS(0), // no undo and no FOF_NOCONFIRMATION: Windows' "delete permanently?" box
@@ -177,7 +184,7 @@ pub fn fileop(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf) -> Outcome
 pub fn move_as(h: *mut c_void, from: &Path, to: &Path) -> Outcome {
     unsafe {
         let run = || -> Result<IFileOperation> {
-            let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            let fo: IFileOperation = file_operation()?;
             fo.SetOwnerWindow(HWND(h))?;
             fo.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR)?;
             let dest = item(&to.parent().ok_or_else(Error::empty)?.to_path_buf())?;
@@ -197,7 +204,7 @@ pub fn move_as(h: *mut c_void, from: &Path, to: &Path) -> Outcome {
 pub fn copy_as(h: *mut c_void, from: &Path, to: &Path) -> Outcome {
     unsafe {
         let run = || -> Result<IFileOperation> {
-            let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            let fo: IFileOperation = file_operation()?;
             fo.SetOwnerWindow(HWND(h))?;
             fo.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR)?;
             let dest = item(&to.parent().ok_or_else(Error::empty)?.to_path_buf())?;
@@ -219,7 +226,7 @@ pub fn delete_recycle(h: *mut c_void, from: &PathBuf, asked: bool, job: std::syn
     let items = std::sync::Arc::new(std::sync::Mutex::new(Deleted::default()));
     unsafe {
         let run = || -> Result<IFileOperation> {
-            let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            let fo: IFileOperation = file_operation()?;
             fo.SetOwnerWindow(HWND(h))?;
             // The job owns errors and progress, but never approves elevation or permanent deletion.
             // After our own question the shell keeps only its warning about what cannot be recycled.
@@ -276,7 +283,7 @@ pub(super) fn rename_with(h: *mut c_void, from: &PathBuf, new: &str, flags: FILE
     let sink: IFileOperationProgressSink = RenameSink(report.clone()).into();
     unsafe {
         let run = || -> Result<IFileOperation> {
-            let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            let fo: IFileOperation = file_operation()?;
             fo.SetOwnerWindow(HWND(h))?;
             fo.SetOperationFlags(flags)?;
             fo.RenameItem(&item(from)?, PCWSTR(wide(&PathBuf::from(new)).as_ptr()), &sink)?;
@@ -292,6 +299,37 @@ pub(super) fn rename_with(h: *mut c_void, from: &PathBuf, new: &str, flags: FILE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only runs against a fresh child of an explicitly supplied test directory.
+    #[test]
+    #[ignore = "requires an elevated interactive Windows test session"]
+    fn elevated_folder_round_trip() {
+        let parent = PathBuf::from(std::env::var_os("WINRUST_TEST_PARENT").unwrap());
+        assert!(parent.is_absolute() && winrust_common::proc::elevated());
+        let root = parent.join(format!("wr-test-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let _cleanup = TempDir(root.clone());
+        let src = root.join("source");
+        let dst = root.join("target");
+        std::fs::create_dir(&src).unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        let file = src.join("test.txt");
+        std::fs::write(&file, "before").unwrap();
+        assert!(crate::jobs::writable(&dst));
+        unsafe { OleInitialize(None).unwrap(); }
+        let owner = std::ptr::null_mut();
+        assert_eq!(fileop(owner, Op::Copy, &[src.clone()], &dst), Outcome::Done);
+        let copied = dst.join("source").join("test.txt");
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "before");
+        std::fs::write(&file, "after").unwrap();
+        std::fs::copy(&file, &copied).unwrap();
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "after");
+        assert_eq!(rename(owner, &copied, "moved.txt").0, Outcome::Done);
+        assert_eq!(fileop(owner, Op::Move, &[dst.join("source").join("moved.txt")], &dst), Outcome::Done);
+        assert_eq!(std::fs::read_to_string(dst.join("moved.txt")).unwrap(), "after");
+        unsafe { OleUninitialize(); }
+    }
 
     struct TempDir(PathBuf);
     impl Drop for TempDir {

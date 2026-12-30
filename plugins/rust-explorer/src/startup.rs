@@ -140,6 +140,8 @@ pub(super) fn give_selection_to_open_window(dir: &std::path::Path, name: Option<
         if open.is_null() { return false; }
         let mut pid = 0;
         GetWindowThreadProcessId(open, &mut pid);
+        // Do not route a new elevated folder to an older, normal-integrity instance.
+        if winrust_common::launch::dock_admin_mode() && !elevated_window_owner(pid) { return false; }
         AllowSetForegroundWindow(pid);
         let c = COPYDATASTRUCT { dwData: TAB_MAGIC, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
         let mut r = 0usize;
@@ -199,6 +201,28 @@ fn center_row(list: HWND, i: i32) {
         let want = (i - per_page / 2).clamp(0, (count - per_page).max(0));
         let top = put(list, LVM_GETTOPINDEX, 0, 0) as i32;
         if top != want { put(list, LVM_SCROLL, 0, ((top - want) * row_h) as isize); }
+    }
+}
+
+fn elevated_window_owner(pid: u32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+        System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() { return false; }
+        let mut token = std::ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        CloseHandle(process);
+        if opened == 0 { return false; }
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut len = 0;
+        let ok = GetTokenInformation(token, TokenElevation, (&raw mut elevation).cast(),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut len);
+        CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
     }
 }
 
