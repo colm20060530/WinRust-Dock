@@ -55,14 +55,7 @@ fn is_pic(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-fn preview() -> bool { std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--dock-preview")) }
-
 fn open(hwnd: HWND, path: &Path) {
-    if preview() {
-        APP.with_borrow_mut(|a| (a.files,a.idx)=(vec![path.to_path_buf()],0));
-        load(hwnd);
-        return;
-    }
     let Some(dir) = path.parent() else { return };
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| is_pic(p)).collect();
     files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
@@ -237,11 +230,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 open(hwnd, Path::new(&String::from_utf16_lossy(&buf[..n])));
                 0
             }
-            WM_TIMER if wp==107 => {
-                KillTimer(hwnd,107);
-                if IsWindowVisible(hwnd)==0 {ShowWindow(hwnd,SW_SHOW);}
-                0
-            }
             WM_IMG => {
                 let (g, r) = *Box::from_raw(lp as *mut (u32, Result<decode::Img, String>));
                 if g == GEN.load(Relaxed) {
@@ -254,10 +242,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     });
                     InvalidateRect(hwnd, null(), 0);
                     title(hwnd);
-                    if preview() {
-                        KillTimer(hwnd,107);
-                        if IsWindowVisible(hwnd)==0 { ShowWindow(hwnd,SW_SHOW); UpdateWindow(hwnd); }
-                    }
                 }
                 0
             }
@@ -310,9 +294,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_KEYDOWN => {
                 match wp as u16 {
-                    VK_SPACE if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--dock-preview")) => {
-                        if lp & (1 << 30) == 0 { DestroyWindow(hwnd); }
-                    }
                     VK_ESCAPE => {
                         DestroyWindow(hwnd);
                     }
@@ -320,7 +301,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     VK_LEFT | VK_BACK | VK_PRIOR => go(hwnd, |i, _| i.saturating_sub(1)),
                     VK_HOME => go(hwnd, |_, _| 0),
                     VK_END => go(hwnd, |_, n| n.saturating_sub(1)),
-                    VK_DELETE if std::env::args_os().nth(2).as_deref() != Some(std::ffi::OsStr::new("--dock-preview")) => delete_current(hwnd),
+                    VK_DELETE => delete_current(hwnd),
                     0x52 => {
                         // R: a quarter turn right (Shift: left); the view fits again
                         let cw = GetKeyState(VK_SHIFT as i32) >= 0;
@@ -366,7 +347,7 @@ fn main() {
         if hwnd.is_null() { return; }
         winrust_common::icons::apply(hwnd, 1);
         frame::apply(hwnd);
-        if !preview() || SetTimer(hwnd,107,160,None)==0 {ShowWindow(hwnd, SW_SHOW);}
+        ShowWindow(hwnd, SW_SHOW);
         if let Some(p) = std::env::args_os().nth(1) {
             open(hwnd, Path::new(&p));
         }

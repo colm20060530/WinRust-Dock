@@ -96,7 +96,7 @@ fn plan_program(target: &str, is_elevated: bool) -> Option<ProgramAction> {
 /// `control.exe appwiz.cpl` finds the applet in System32 and hosts it the way the Run box does; a bare `.cpl` file
 /// handed to ShellExecuteW has no "open" verb on Windows 11 (SE_ERR_NOASSOC, returns 31), so it is mapped to `control.exe`.
 pub fn program(target: &str) -> bool {
-    match plan_program(target, elevated()) {
+    match plan_program(target, elevated() && !dock_component(Path::new(target))) {
         None => false,
         Some(ProgramAction::DeElevate { cmdline, cwd }) => as_session_user(&cmdline, cwd.as_deref()) || runas_basic(&cmdline, cwd.as_deref()),
         Some(ProgramAction::Explorer { exe, target }) => executable_args(Path::new(&exe), &[target.as_str()]),
@@ -105,11 +105,33 @@ pub fn program(target: &str) -> bool {
     }
 }
 
+// Only trusted installed WinRust siblings inherit the caller's elevated token.
+// Match the complete Program Files path, never just the basename or a prefix.
+fn dock_component(exe:&Path) -> bool {
+    let base=std::path::PathBuf::from(program_files_dir());
+    let Ok(relative)=exe.strip_prefix(base) else { return false };
+    let Some(s)=relative.to_str() else { return false };
+    matches!(s.to_ascii_lowercase().as_str(),
+        r"rust-explorer\rust-explorer.exe" | r"rust-explorer\rs-shell.exe" | r"winrust-files\rs-files.exe" |
+        r"rs-search\rs.exe" | r"rs-search\rs-launcher.exe" | r"topbar\topbar.exe" |
+        r"topbar\oxid-settings.exe" | r"topbar\reshell.exe" | r"photoview\photoview.exe" |
+        r"rust-settings\rust-settings.exe" | r"rust-settings\rs-wallpaper.exe" |
+        r"rtaskmgr\rtaskmgr-win32.exe" | r"rtaskmgr\rs-du.exe" | r"winrust-disk\wiztree.exe")
+}
+
+#[test]
+fn dock_paths_are_exact(){
+    let base=std::path::PathBuf::from(program_files_dir());
+    assert!(dock_component(&base.join(r"topbar\topbar.exe")));
+    assert!(!dock_component(&base.join(r"other\topbar.exe")));
+    assert!(!dock_component(Path::new(r"topbar\topbar.exe")));
+}
+
 /// Starts an executable with arguments using the desktop user's normal token.
 pub fn executable_args(exe: &Path, args: &[&str]) -> bool {
     use std::process::Stdio;
     let dir = exe_dir(exe);
-    if elevated() {
+    if elevated() && !dock_component(exe) {
         let cmdline = args_cmdline(exe, args);
         return as_session_user(&cmdline, dir.as_deref()) || runas_basic(&cmdline, dir.as_deref());
     }
@@ -249,7 +271,7 @@ pub fn executable_cmdline(exe: &Path, args: &str) -> bool {
         return executable_args(exe, &[]);
     }
     let dir = exe_dir(exe);
-    if elevated() {
+    if elevated() && !dock_component(exe) {
         let cmdline = format!("{} {args}", quoted_arg(&exe.to_string_lossy()));
         return as_session_user(&cmdline, dir.as_deref()) || runas_basic(&cmdline, dir.as_deref());
     }
@@ -287,12 +309,11 @@ pub fn dock_admin_mode()->bool{
 }
 
 /// Request Windows consent for this installed component only. The original
-/// process exits on cancel. Preview workers never need access to the shell token.
+/// process exits on cancel. The packaged executables already declare requireAdministrator.
 pub fn dock_handoff()->bool{
     if crate::proc::elevated() || !dock_admin_mode(){return false}
     let Ok(p)=std::env::current_exe() else{return false};
     if p.parent().and_then(Path::parent)!=Some(Path::new(&program_files_dir())){return false}
-    if std::env::args_os().skip(1).any(|a|a=="--dock-preview"){return false}
     if std::env::args_os().last().is_some_and(|a|a=="--dock-uac"){return false}
     let mut params=args().skip(1).map(|a|paths::quoted_arg(&a)).collect::<Vec<_>>();
     params.push("--dock-uac".into());
@@ -302,7 +323,7 @@ pub fn dock_handoff()->bool{
         let rc=ShellExecuteW(std::ptr::null_mut(),wide("runas").as_ptr(),wide(&p.to_string_lossy()).as_ptr(),
             wide(&params.join(" ")).as_ptr(),std::ptr::null(),SW_SHOWNORMAL) as isize;
         if rc<=32 && std::io::Error::last_os_error().raw_os_error()!=Some(1223){
-            MessageBoxW(std::ptr::null_mut(),wide("Windows 未授予管理员权限。请检查账户权限或在安装器中关闭管理员模式。").as_ptr(),wide("WinRust Dock").as_ptr(),MB_ICONWARNING);
+            MessageBoxW(std::ptr::null_mut(),wide("Windows 未授予管理员权限。请使用管理员账户重试。").as_ptr(),wide("WinRust Dock").as_ptr(),MB_ICONWARNING);
         }
     }
     true

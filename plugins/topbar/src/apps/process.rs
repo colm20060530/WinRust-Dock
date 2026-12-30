@@ -130,13 +130,7 @@ unsafe fn app_processes(wins: &[HWND]) -> (Vec<bool>, Vec<u32>) {
     (root_sweep, out)
 }
 
-unsafe fn confirm_end(n: usize) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW};
-    let text = tf!("Завершить все процессы приложения и всё, что они запустили ({})? Несохранённые данные пропадут.", "End all processes of this app and everything they started ({})? Unsaved data will be lost.", ar: "هل تريد إنهاء جميع عمليات هذا التطبيق وكل ما شغّلته ({})؟ ستُفقد البيانات غير المحفوظة.", ja: "このアプリと、そこから起動されたすべてのプロセス ({}) を終了しますか? 保存していないデータは失われます。", pt: "Finalizar todos os processos deste app e tudo o que eles iniciaram ({})? Dados não salvos serão perdidos.", zh: "结束此应用及其启动的所有进程（{}）？未保存的数据将丢失。", es: "¿Finalizar todos los procesos de esta app y todo lo que iniciaron ({})? Se perderán los datos sin guardar.", de: "Alle Prozesse dieser App und alles, was sie gestartet haben ({}), beenden? Nicht gespeicherte Daten gehen verloren.", fr: "Terminer tous les processus de cette application et tout ce qu’ils ont lancé ({}) ? Les données non enregistrées seront perdues.", tr: "Bu uygulamanın tüm işlemleri ve başlattıkları her şey ({}) sonlandırılsın mı? Kaydedilmemiş veriler kaybolur.", tw: "結束此應用程式及其啟動的所有處理程序（{}）？未儲存的資料將遺失。", uk: "Завершити всі процеси програми та все, що вони запустили ({})? Незбережені дані буде втрачено.", n);
-    MessageBoxW(null_mut(), wide(&text).as_ptr(), wide("WinRust").as_ptr(), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDYES
-}
-
-/// Keep the process scan, confirmation and elevation off the menu thread. Only one confirmation at a time.
+/// Run off the menu thread and recheck the window owner.
 pub(crate) unsafe fn end_app_later(wins: &[HWND]) {
     static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let owner = |w| {
@@ -161,10 +155,7 @@ pub(crate) unsafe fn end_app(wins: &[HWND], dry: bool) {
     let (root_sweep, pids) = app_processes(wins);
     let own = root_sweep.len();
     liquid::note(&format!("end app: {own} own the windows, all: {pids:?}"));
-    // more than the window's own processes (helpers, everything they started): say how many and ask first
-    if dry || (pids.len() > own && !confirm_end(pids.len())) {
-        return;
-    }
+    if dry { return; }
     for (i, pid) in pids.into_iter().enumerate() {
         let p = OpenProcess(1, 0, pid); // PROCESS_TERMINATE; works on elevated apps when the bar itself runs elevated
         // Windows asks for rights only for the processes that own the windows (one prompt an app, as before). The

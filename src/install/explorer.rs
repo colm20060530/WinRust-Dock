@@ -414,8 +414,8 @@ pub(crate) fn rx_install() -> Result<(), String> {
             run("reg", &["add", &c, "/v", "DelegateExecute", "/t", "REG_SZ", "/d", "", "/f"])?;
         }
         // A logon task starts the overlay right at sign-in; Explorer runs the Run key only after its own startup delay (~20 s of
-        // plain Windows on screen). Limited run level: the shell side must never run elevated. Fallback: the Run key.
-        let task_ok = user_task("rs-overlay", &sh, "--overlay", false, crate::task::When::Logon).is_ok();
+        // plain Windows on screen). The installed overlay requires administrator rights. Fallback: the Run key.
+        let task_ok = user_task("rs-overlay", &sh, "--overlay", true, crate::task::When::Logon).is_ok();
         if task_ok {
             let _ = run("reg", &["delete", RUN_KEY, "/v", "rs-overlay", "/f"]);
         } else {

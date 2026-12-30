@@ -12,12 +12,37 @@ end.argtypes=[w.HANDLE,w.BOOL]
 rc=r'D:\Windows Kits\10\bin\10.0.19041.0\x64\rc.exe'
 import shutil
 rc=shutil.which('rc.exe') or rc
+# Preserve the application's DPI, compatibility and common-controls declarations.
+k.LoadLibraryExW.restype=k.FindResourceW.restype=k.LoadResource.restype=k.LockResource.restype=c.c_void_p
+def administrator_manifest(exe):
+ import re
+ h=c.c_void_p(k.LoadLibraryExW(str(exe.resolve()),None,0x22))
+ if not h:raise c.WinError(c.get_last_error())
+ try:
+  r=c.c_void_p(k.FindResourceW(h,1,24))
+  if r:
+   data=c.string_at(k.LockResource(c.c_void_p(k.LoadResource(h,r))),k.SizeofResource(h,r))
+   xml=data.decode('utf-8-sig').rstrip('\x00')
+  else:
+   xml='<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"></assembly>'
+ finally:
+  k.FreeLibrary(h)
+ level='<requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>'
+ if '<requestedExecutionLevel' in xml:
+  xml=re.sub(r'<requestedExecutionLevel\b[^>]*/>',level,xml)
+ else:
+  assert '<trustInfo' not in xml and '</assembly>' in xml
+  trust='<trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>'+level+'</requestedPrivileges></security></trustInfo>'
+  xml=xml.replace('</assembly>',trust+'</assembly>')
+ if xml.count(level)!=1:raise ValueError(exe)
+ return xml.encode('utf-8')
+
 def stamp(exe,tmp):
  name=exe.name
  code=f'''LANGUAGE 9,1
 1 VERSIONINFO
-FILEVERSION 1,0,10,0
-PRODUCTVERSION 1,0,10,0
+FILEVERSION 1,0,11,0
+PRODUCTVERSION 1,0,11,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -27,8 +52,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "WinRust Dock - {exe.stem}"
    VALUE "ProductName", "WinRust Dock"
-   VALUE "FileVersion", "1.0.10"
-   VALUE "ProductVersion", "1.0.10"
+   VALUE "FileVersion", "1.0.11"
+   VALUE "ProductVersion", "1.0.11"
    VALUE "OriginalFilename", "{name}"
    VALUE "LegalCopyright", "WinRust contributors - MIT OR Apache-2.0"
   END
@@ -45,9 +70,10 @@ END
  n,h=struct.unpack_from('<II',res,32)
  data=res[32+h:32+h+n]
  assert len(data)==n and n>100
+ manifest=administrator_manifest(exe)
  obj=start(str(exe.resolve()),False)
  if not obj:raise c.WinError(c.get_last_error())
- if not write(obj,16,1,1033,data,n):
+ if not write(obj,24,1,1033,manifest,len(manifest)) or not write(obj,16,1,1033,data,n):
   err=c.get_last_error();end(obj,True);raise c.WinError(err)
  if not end(obj,False):raise c.WinError(c.get_last_error())
 with tempfile.TemporaryDirectory(dir=Path.cwd().parent) as tmp:

@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) const SECTION: usize = 5;
 
-const CURRENT:&str="1.0.10";
+const CURRENT:&str="1.0.11";
 pub(super) const READY:u32=WM_APP+91;
 #[derive(Clone,Copy,PartialEq,Debug)]
 enum Status { Idle, Checking, Current, New([u32;3]), Failed }
@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn stable_versions_are_compared_numerically(){
-        assert_eq!(compare("v1.0.10"),Status::New([1,0,10]));
+        assert_eq!(compare("v1.0.12"),Status::New([1,0,12]));
         assert_eq!(compare(CURRENT),Status::Current);
         assert_eq!(compare("v1.0.7"),Status::Current);
         assert_eq!(compare("v2.0.0-beta"),Status::Failed);

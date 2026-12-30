@@ -924,18 +924,15 @@ pub(crate) unsafe fn restore_choice(hwnd: HWND) -> Option<bool> {
 }
 
 unsafe fn install_job(hwnd: HWND, installing: bool, job: impl FnOnce() -> Result<String,String> + Send + 'static) {
-    let admin=if installing {
-        let msg=t!("Запускать компоненты WinRust от имени администратора с запросом UAC?", "Run WinRust components as administrator? Windows may ask for consent at login and when opening files. This gives components access to protected files. No keeps normal permissions.", zh: "是否以管理员身份启动 WinRust 组件？这将允许修改受保护文件，登录或打开窗口时可能出现 Windows 授权提示。预览工作进程保留普通权限。选择“否”使用普通模式。");
-        let focus=if winrust_common::launch::dock_admin_mode(){0}else{MB_DEFBUTTON2};
-        match MessageBoxW(hwnd,wide(msg).as_ptr(),wide("WinRust Dock").as_ptr(),MB_YESNOCANCEL|MB_ICONQUESTION|focus){
-            IDYES=>Some(true),IDNO=>Some(false),_=>return
-        }
-    }else{None};
+    if installing {
+        let msg=t!("Компонентам WinRust нужны права администратора.", "All WinRust components require administrator rights. Windows may ask for permission. Continue?", zh: "所有 WinRust 组件都将以管理员身份运行，包括桌面、文件管理器和看图程序。它们可以修改受保护的文件。\n\nWindows 可能要求授权。是否继续安装？");
+        if MessageBoxW(hwnd,wide(msg).as_ptr(),wide("WinRust Dock").as_ptr(),MB_YESNO|MB_ICONINFORMATION)!=IDYES { return; }
+    }
     let Some(restore) = (if installing {restore_choice(hwnd)} else {Some(false)}) else { return };
     start(hwnd, STARTING, move || {
         if restore { crate::install::checkpoint()?; }
-        if let Some(choice)=admin {
-            if !winrust_common::reg::set_dword(winrust_common::launch::DOCK_INSTALL_KEY,"DockAdmin",choice as u32){
+        if installing {
+            if !winrust_common::reg::set_dword(winrust_common::launch::DOCK_INSTALL_KEY,"DockAdmin",1){
                 return Err("WinRust Dock: 无法保存权限选择，请使用管理员身份运行安装器。".into())
             }
         }

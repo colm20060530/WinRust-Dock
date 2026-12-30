@@ -146,6 +146,7 @@ impl Ui {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     RunTask,
+    EndNow,
     EndTask,
     Restart,
     EndTree,

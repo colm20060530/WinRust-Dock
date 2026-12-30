@@ -95,17 +95,17 @@ pub(crate) fn overlay() {
     let wp = thread::spawn(|| winrust_common::wallpaper::bmp(false)); // the BMP the desktop window paints; the system wallpaper stays Explorer's
     start_night_light();
     schedule::apply(); // the Night Light schedule saved in rust-settings (#1831), also at logon
-    start_topbar_fast();
+    if !winrust_common::proc::pids("topbar.exe").into_iter().any(same_session) { start_topbar_fast(); }
     // Win+I / Win+E / Win+D live in reshell: its Run entry may be missing (another account's HKCU), and without it Explorer's own Win+I
     // fails once the shell is gone. A second copy exits at once (one hook per session).
     let hk = find_exe("reshell.exe");
-    if hk.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hk).spawn().map(|_| ()))); }
+    if hk.exists() && !winrust_common::proc::pids("reshell.exe").into_iter().any(same_session) { log(&format!("reshell spawn -> {:?}", quiet(&hk).spawn().map(|_| ()))); }
     let _ = wp.join(); // the BMP conversion (only on a fresh install or a new wallpaper) finishes before the desktop paints it
     let desktop = find_explorer_exe().unwrap_or_else(|| dir().join("rust-explorer.exe"));
     let up = || unsafe { !FindWindowW(wide("Progman").as_ptr(), wide("rs-desktop").as_ptr()).is_null() };
     if policy.custom_desktop && desktop.exists() && !up() {
         let ok = winrust_common::launch::executable_args(&desktop, &["--desktop"]);
-        log(&format!("desktop spawn (user token) -> {ok}"));
+        log(&format!("desktop spawn -> {ok}"));
     }
     if replace {
         // Explorer is being replaced: this thread watches, the main one owns Win+D / Win+E
@@ -150,9 +150,11 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
     let mut pending = if relaunch { store::enabled() } else { vec![] };
     let mut seen_procs = std::collections::HashSet::new();
     loop {
-        // Poll every second until the handoff so the bar and the desktop only need ~3 s of stable checks before
-        // Explorer is ended; after that the slower 3 s watch is enough.
-        thread::sleep(if replace && !killed { Duration::from_secs(1) } else { Duration::from_secs(3) });
+        // Only accelerate the two confirmation samples after both windows are visible.
+        // Missing windows keep the normal retry interval and crash recovery budget.
+        thread::sleep(if !replace || killed { Duration::from_secs(3) }
+            else if stable == 0 { Duration::from_secs(1) }
+            else { Duration::from_millis(200) });
         schedule::apply(); // turns Night Light on and off at the user's times while the session runs
         if !policy.custom_desktop && native_retry.elapsed() >= Duration::from_secs(15) {
             native_retry = Instant::now();
@@ -221,7 +223,7 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
             log("overlay: the desktop keeps dying, left alone for 5 minutes");
             (desk_rest, dmiss) = (Instant::now() + PAUSE, 0);
         }
-        if dmiss >= 2 && Instant::now() >= desk_rest { let ok = winrust_common::launch::executable_args(&desktop, &["--desktop"]); log(&format!("desktop respawn (user token) -> {ok}")); dmiss = 0; }
+        if dmiss >= 2 && Instant::now() >= desk_rest { let ok = winrust_common::launch::executable_args(&desktop, &["--desktop"]); log(&format!("desktop respawn -> {ok}")); dmiss = 0; }
         // After we ended the shell Explorer, a stray one may come back (Settings, an app, or a restart). End it again,
         // unless it is only lent by Settings. Kill promptly (no long cooldown) so a stray never stays visible for more
         // than one 3 s poll tick; the tick itself bounds how often we act.

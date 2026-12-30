@@ -28,7 +28,7 @@ fn self_exe() -> PathBuf {
     home().join("WinRust.exe")
 }
 
-pub(crate) fn current() -> &'static str { "1.0.10" }
+pub(crate) fn current() -> &'static str { "1.0.11" }
 pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) {
         soft("WinRust", register_local());
@@ -92,6 +92,7 @@ fn fetch(name: &str, max: usize, dest: Option<&Path>) -> Result<Vec<u8>, String>
 
 // Called only by the copy whose signed release manifest was verified by the installer.
 pub(crate) fn apply_embedded() -> Result<(), String> {
+    crate::install::init()?;
     let mut changed: Vec<(PathBuf, PathBuf)> = Vec::new();
     let work = program_files().join(format!("Dock-stage-{}", std::process::id()));
     fs::create_dir(&work).map_err(|e| e.to_string())?;
@@ -114,6 +115,21 @@ pub(crate) fn apply_embedded() -> Result<(), String> {
             changed.push((self_exe(), old));
             fs::copy(env::current_exe()?,self_exe())?;
             register_local().map_err(std::io::Error::other)?;
+        }
+        // Reuse the existing startup entries on upgrades, including installations made in limited mode.
+        for (task, path, args) in [
+            ("rs-overlay",rx_dir().join("rs-shell.exe"),"--overlay"),
+            ("rs-launcher",prog_dir().join("rs-launcher.exe"),""),
+            ("reshell",bar_dir().join("reshell.exe"),""),
+        ] {
+            if path.is_file() && let Some(enabled) = crate::task::enabled(task).map_err(std::io::Error::other)? {
+                crate::install::user_task(task,&path,args,true,crate::task::When::Logon)
+                    .map_err(std::io::Error::other)?;
+                if !enabled { crate::task::set_enabled(task,false).map_err(std::io::Error::other)?; }
+            }
+        }
+        if !winrust_common::reg::set_dword(ARP,"DockAdmin",1) {
+            return Err(std::io::Error::other("无法更新 WinRust 组件的管理员权限设置"));
         }
         Ok(())
     })();

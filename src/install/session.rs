@@ -186,9 +186,9 @@ pub(crate) fn task_sid() -> String {
 
 /// PowerShell: `$p` = this shell's CurrentUserCurrentHost profile of the target user (Documents may be redirected: the
 /// User Shell Folders value of that user's hive says where).
-/// Logon task (Limited) for the signed-in user: unlike a HKCU Run value it cannot land in an MSIX package's private registry copy.
+/// Logon task (HighestAvailable) for the signed-in user: unlike a HKCU Run value it cannot land in an MSIX package's private registry copy.
 pub(crate) fn logon_task(name: &str, exe: &Path) -> bool {
-    user_task(name, exe, "", false, crate::task::When::Logon).is_ok()
+    user_task(name, exe, "", true, crate::task::When::Logon).is_ok()
 }
 
 /// A task for the desktop user (their interactive token).

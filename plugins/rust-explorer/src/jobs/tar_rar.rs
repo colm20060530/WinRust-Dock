@@ -180,7 +180,7 @@ fn links_left_out(n: u32) -> String {
 #[path = "tar_rar_tests.rs"]
 mod tests;
 
-pub(crate) fn preview(path:&Path)->Result<String,String>{
+pub(crate) fn entries_text(path:&Path)->Result<String,String>{
     let r=Reader::open(path,true)?;
     let mut s=String::new();
     for _ in 0..3000{

@@ -11,7 +11,6 @@ pub(super) use notify::{keyboard_menu, on_notify, under_selected};
 
 thread_local! { static LOOKING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) }; } // a WM_LOOK is on its way: the row drawn last
 
-thread_local! { static TYPED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; } // the last letter of a name typed in the list
 
 /// A row drawn without its picture: the rows on screen are looked up once this drawing is over.
 fn look_soon(list: HWND, row: usize) {

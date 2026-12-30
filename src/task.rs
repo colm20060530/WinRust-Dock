@@ -80,6 +80,16 @@ fn root() -> Result<ITaskFolder, String> {
     }
 }
 
+pub fn enabled(name: &str) -> Result<Option<bool>,String> {
+    unsafe {
+        match root()?.GetTask(&BSTR::from(name)) {
+            Ok(t) => t.Enabled().map(|v| Some(v == VARIANT_TRUE)).map_err(|e|e.to_string()),
+            Err(e) if e.code().0 as u32 == 0x80070002 => Ok(None),
+            Err(e) => Err(format!("task {name}: {e}")),
+        }
+    }
+}
+
 /// Starts a registered task now.
 pub fn run(name: &str) -> Result<(), String> {
     unsafe { root()?.GetTask(&BSTR::from(name)).and_then(|t| t.Run(&VARIANT::default())) }.map(|_| ()).map_err(|e| format!("task {name}: {e}"))

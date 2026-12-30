@@ -102,13 +102,9 @@ mod sh;
 /// icon moves it into the folder, and a host window for Wallpaper Engine (it draws behind the icons).
 mod desk;
 
-mod quicklook;
+mod archive_list;
 fn main() {
     runtime_guard::install();
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--dock-preview")) {
-        if let Some(p) = std::env::args_os().nth(2) { quicklook::run(p.into()); }
-        return;
-    }
     if winrust_common::launch::args().nth(1).as_deref() == Some("--settings") {
         return winrust_common::settings::open_and_wait(&winrust_common::launch::args().nth(2).unwrap_or_default());
     }

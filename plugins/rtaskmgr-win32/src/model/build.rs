@@ -140,11 +140,13 @@ pub fn build_rows(d: &Data, c: &BuildCtx) -> Vec<Row> {
             })
             .filter(|r| q.is_empty() || [0, 1, 4].iter().any(|&i| r.cells[i].to_lowercase().contains(&q))) // name, publisher, command
             .collect(),
-        Page::Boost => crate::boost::ALL
+        Page::Boost => {
+            let elevated = crate::sys::is_admin();
+            crate::boost::DOCK
             .iter()
             .map(|&id| {
                 use crate::boost::State;
-                let st = crate::boost::state(id, d.is_admin);
+                let st = crate::boost::state(id, elevated);
                 let text = match &st {
                     State::On => t!("Включено", "On", ar: "مفعّل", ja: "オン", pt: "Ligado", zh: "开", es: "Activado", de: "Ein", fr: "Activé", tr: "Açık", tw: "開啟", uk: "Увімкнено").to_string(),
                     State::AlreadySet => t!("Включено (уже было)", "On (already set)", ar: "مفعّل (مضبوط مسبقًا)", ja: "オン (設定済み)", pt: "Ligado (já definido)", zh: "开（已设置）", es: "Activado (ya establecido)", de: "Ein (bereits gesetzt)", fr: "Activé (déjà configuré)", tr: "Açık (zaten ayarlı)", tw: "開啟（已設定）", uk: "Увімкнено (уже було)").to_string(),
@@ -155,14 +157,15 @@ pub fn build_rows(d: &Data, c: &BuildCtx) -> Vec<Row> {
                 };
                 Row {
                     key: id.key().into(),
-                    cells: vec![id.title().into(), text, id.desc().into()],
+                    cells: vec![id.title().into(), text, id.summary().into()],
                     sortv: vec![f64::NAN; 3],
                     heat: vec![None; 3],
                     tip: id.desc().into(),
                     ..Default::default()
                 }
             })
-            .collect(),
+            .collect()
+        },
         Page::History => d
             .hist
             .iter()

@@ -1,6 +1,6 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 //! The three sections of the left pane — Quick access, Drives and Network: each heading folds its rows on a click.
-//! The folded state lasts while the window is open (no file is written).
+//! Store each group separately so older windows cannot overwrite unrelated changes.
 use super::*;
 use super::nav_pins::NAV;
 use std::cell::Cell;
@@ -9,7 +9,20 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section { Quick, Drives, Network, Tags }
 
-thread_local! { static FOLDED: Cell<u8> = const { Cell::new(0) }; }
+#[cfg(not(test))]
+const KEY: &str = r"HKCU\Software\WinRust\Explorer\Navigation";
+#[cfg(not(test))]
+fn name(s: Section) -> &'static str {
+    match s {Section::Quick=>"Quick",Section::Drives=>"Drives",Section::Network=>"Network",Section::Tags=>"Tags"}
+}
+fn initial() -> u8 {
+    #[cfg(test)] { 0 }
+    #[cfg(not(test))]
+    [Section::Quick,Section::Drives,Section::Network,Section::Tags].into_iter()
+        .filter(|&s| winrust_common::reg::get_dword(KEY,name(s))==Some(1))
+        .fold(0,|mask,s|mask | bit(s))
+}
+thread_local! { static FOLDED: Cell<u8> = Cell::new(initial()); }
 
 fn bit(s: Section) -> u8 { 1 << s as u8 }
 
@@ -18,6 +31,8 @@ pub fn section_folded(s: Section) -> bool { FOLDED.get() & bit(s) != 0 }
 
 /// Folds or unfolds section `s`; the caller lays the pane out again (`nav_refresh`).
 pub fn set_section_folded(s: Section, folded: bool) {
+    #[cfg(not(test))]
+    let _ = winrust_common::reg::set_dword(KEY,name(s),folded as u32);
     let b = bit(s);
     FOLDED.set(if folded { FOLDED.get() | b } else { FOLDED.get() & !b });
 }

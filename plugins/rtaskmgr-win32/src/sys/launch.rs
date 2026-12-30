@@ -6,14 +6,9 @@ use winapi::um::{
 };
 use super::{wide, process::with_proc};
 
-#[link(name = "shell32")]
-unsafe extern "system" {
-    fn IsUserAnAdmin() -> i32;
-}
-
-// ---------- администратор ----------
+// Query the process token explicitly. A UI thread may be impersonating a shell client.
 pub fn is_admin() -> bool {
-    unsafe { IsUserAnAdmin() != 0 }
+    winrust_common::proc::elevated()
 }
 
 fn elevation_type() -> Option<TOKEN_ELEVATION_TYPE> {

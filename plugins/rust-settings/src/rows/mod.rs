@@ -19,7 +19,7 @@ pub(super) use pages::{drive_used_text, page_visible, page_visible_with, pages, 
 #[cfg(test)]
 pub(super) use system::apps_rows;
 pub(super) use system::{dynamic, filter_apps, menu_rows, shortcuts_rows, wu_rows, wu_status};
-pub(super) fn winrust_version() -> String { "1.0.10".into() }
+pub(super) fn winrust_version() -> String { "1.0.11".into() }
 
 #[cfg(test)]
 mod tests {

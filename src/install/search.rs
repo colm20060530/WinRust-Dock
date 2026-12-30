@@ -47,8 +47,7 @@ pub(crate) fn install() -> Result<(), String> {
         } else {
             run(dst.to_str().unwrap(), &["--autostart"])?; // fallback: Run key
         }
-        // with the desktop user's normal token (launch::program): started from here it would inherit admin rights, and
-        // every file opened from search would run elevated too.
+        // The launcher is an installed Dock component. External search results use the session token.
         let _ = winrust_common::launch::program(&dst.to_string_lossy());
         if has_wsearch() {
             j.set_svc("WSearch", "disabled")?;

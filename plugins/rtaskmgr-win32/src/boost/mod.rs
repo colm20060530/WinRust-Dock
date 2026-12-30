@@ -33,9 +33,24 @@ pub enum Id {
     Vbs,
 }
 
+// The standalone debloat utility is deliberately absent from Dock.
 pub const ALL: [Id; 12] = [Id::Game, Id::Work, Id::MemNow, Id::MemAuto, Id::Calm, Id::Shell, Id::Updaters, Id::Defender, Id::Ntfs, Id::Dns, Id::Background, Id::Vbs];
+pub const DOCK: [Id; 6] = [Id::Game, Id::Work, Id::MemNow, Id::MemAuto, Id::Calm, Id::Shell];
 
 impl Id {
+    pub fn summary(self) -> &'static str {
+        if winrust_common::lang() != winrust_common::Lang::Zh { return self.desc(); }
+        match self {
+            Id::Game => "暂停更新和同步服务，降低后台负载",
+            Id::Work => "关闭游戏启动器并暂停相关服务",
+            Id::MemNow => "释放备用内存，不关闭正在使用的程序",
+            Id::MemAuto => "可用内存不足时自动释放备用内存",
+            Id::Calm => "为已全部最小化的程序开启效率模式",
+            Id::Shell => "限制系统开始菜单、小组件等后台进程",
+            _ => self.desc(),
+        }
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Id::Game => "game",
@@ -61,7 +76,7 @@ impl Id {
             Id::Work => t!("Профиль «Работа»", "'Work' profile", ar: "ملف 'العمل'", ja: "「作業」プロファイル", pt: "Perfil 'Trabalho'", zh: "「工作」配置", es: "Perfil «Trabajo»", de: "Profil „Arbeit“", fr: "Profil « Travail »", tr: "'İş' profili", tw: "「工作」設定檔", uk: "Профіль «Робота»"),
             Id::MemNow => t!("Очистить кэш памяти сейчас", "Clear memory cache now", ar: "مسح مخزن الذاكرة المؤقت الآن", ja: "メモリ キャッシュを今すぐクリア", pt: "Limpar o cache de memória agora", zh: "立即清理内存缓存", es: "Vaciar la caché de memoria ahora", de: "Arbeitsspeicher-Cache jetzt leeren", fr: "Vider le cache mémoire maintenant", tr: "Bellek önbelleğini şimdi temizle", tw: "立即清除記憶體快取", uk: "Очистити кеш пам'яті зараз"),
             Id::MemAuto => t!("Очищать кэш памяти при нехватке", "Clear memory cache when it runs short", ar: "مسح مخزن الذاكرة المؤقت عند نقصها", ja: "メモリ不足時にメモリ キャッシュをクリア", pt: "Limpar o cache de memória quando ele ficar escasso", zh: "内存不足时清理内存缓存", es: "Vaciar la caché de memoria cuando falte", de: "Arbeitsspeicher-Cache leeren, wenn der Speicher knapp wird", fr: "Vider le cache mémoire lorsque la mémoire disponible devient insuffisante", tr: "Bellek azalınca önbelleği temizle", tw: "記憶體不足時自動清除快取", uk: "Очищувати кеш пам'яті за нестачі"),
-            Id::Calm => t!("Умный фон", "Quiet background programs", ar: "برامج خلفية هادئة", ja: "バックグラウンドのプログラムを抑える", pt: "Programas em segundo plano discretos", zh: "安静的后台程序", es: "Programas en segundo plano discretos", de: "Ruhige Hintergrundprogramme", fr: "Programmes discrets en arrière-plan", tr: "Sessiz arka plan programları", tw: "安靜的背景程式", uk: "Розумний фон"),
+            Id::Calm => t!("Умный фон", "Quiet background programs", ar: "برامج خلفية هادئة", ja: "バックグラウンドのプログラムを抑える", pt: "Programas em segundo plano discretos", zh: "后台效率模式", es: "Programas en segundo plano discretos", de: "Ruhige Hintergrundprogramme", fr: "Programmes discrets en arrière-plan", tr: "Sessiz arka plan programları", tw: "安靜的背景程式", uk: "Розумний фон"),
             Id::Shell => t!("Не запускать лишние процессы оболочки", "Block unneeded shell processes", ar: "حظر عمليات الواجهة غير اللازمة", ja: "不要なシェル プロセスをブロック", pt: "Bloquear processos de shell desnecessários", zh: "阻止不需要的外壳进程", es: "Bloquear procesos del shell innecesarios", de: "Unnötige Shell-Prozesse blockieren", fr: "Bloquer les processus shell inutiles", tr: "Gereksiz kabuk işlemlerini engelle", tw: "封鎖不需要的殼層處理程序", uk: "Не запускати зайві процеси оболонки"),
             Id::Updaters => t!("Один обновлятор через winget", "One updater through winget", ar: "محدّث واحد عبر winget", ja: "winget による一括アップデーター", pt: "Um único atualizador via winget", zh: "通过 winget 统一更新", es: "Un solo actualizador mediante winget", de: "Ein Updater über winget", fr: "Un seul programme de mise à jour via winget", tr: "winget ile tek güncelleyici", tw: "透過 winget 統一更新", uk: "Один засіб оновлення через winget"),
             Id::Defender => t!("Исключения Defender для сборок и игр", "Defender exclusions for builds and games", ar: "استثناءات Defender للبناء والألعاب", ja: "ビルドとゲーム用の Defender 除外", pt: "Exclusões do Defender para compilações e jogos", zh: "为编译和游戏添加 Defender 排除项", es: "Exclusiones de Defender para compilaciones y juegos", de: "Defender-Ausnahmen für Builds und Spiele", fr: "Exclusions Defender pour les compilations et les jeux", tr: "Derleme ve oyunlar için Defender istisnaları", tw: "為建置與遊戲新增 Defender 排除項目", uk: "Виключення Defender для збірок та ігор"),
@@ -155,6 +170,10 @@ pub fn state(id: Id, is_admin: bool) -> State {
     match id {
         Id::Game | Id::Work => on(active_profile() == Some(id)),
         Id::MemNow => match winrust_common::mem::lists() {
+            Some(l) if winrust_common::lang()==winrust_common::Lang::Zh => {
+                let gib=1_073_741_824.0;
+                State::Info(format!("空闲 {:.1} / 备用 {:.1} GiB",l.free as f64/gib,l.standby as f64/gib))
+            }
             Some(l) => State::Info(tf!("свободно {}, кэш {}", "free {}, cache {}", ar: "حر {}، مخزن مؤقت {}", ja: "空き {}、キャッシュ {}", pt: "livre {}, cache {}", zh: "可用 {}，缓存 {}", es: "libre {}, caché {}", de: "frei {}, Cache {}", fr: "libre {}, cache {}", tr: "boş {}, önbellek {}", tw: "可用 {}，快取 {}", uk: "вільно {}, кеш {}", crate::ui::fmt_mem(l.free), crate::ui::fmt_mem(l.standby))),
             None => State::Unavailable(t!("нет права SeProfileSingleProcess", "no SeProfileSingleProcess right", ar: "لا يوجد حق SeProfileSingleProcess", ja: "SeProfileSingleProcess 権限がありません", pt: "sem o direito SeProfileSingleProcess", zh: "缺少 SeProfileSingleProcess 权限", es: "falta el privilegio SeProfileSingleProcess", de: "Recht SeProfileSingleProcess fehlt", fr: "droit SeProfileSingleProcess manquant", tr: "SeProfileSingleProcess yetkisi yok", tw: "缺少 SeProfileSingleProcess 權限", uk: "немає права SeProfileSingleProcess").into()),
         },
@@ -176,7 +195,7 @@ pub fn state(id: Id, is_admin: bool) -> State {
 
 /// Запускает включение/выключение в фоне. Err — сразу понятно, что нельзя (текст для подсказки).
 pub fn start(id: Id, on: bool, donors: Vec<u32>) -> Result<(), String> {
-    match state(id, true) {
+    match state(id, crate::sys::is_admin()) {
         State::Busy => return Err(busy_err()),
         State::Unavailable(why) => return Err(why),
         State::AlreadySet => return Err(t!("уже настроено не здесь: менять и отменять нечего", "already set, but not from here: nothing to change or undo", ar: "مضبوط بالفعل، لكن ليس من هنا: لا شيء لتغييره أو التراجع عنه", ja: "ここ以外ですでに設定済みです: 変更や取り消しは不要です", pt: "já definido, mas não por aqui: nada a alterar ou desfazer", zh: "已在别处设置：没有可更改或撤销的内容", es: "ya establecido, pero no desde aquí: nada que cambiar ni deshacer", de: "bereits gesetzt, aber nicht von hier: nichts zu ändern oder rückgängig zu machen", fr: "déjà configuré, mais pas depuis ici : rien à modifier ni à annuler", tr: "zaten ayarlı, ancak buradan değil: değiştirilecek veya geri alınacak bir şey yok", tw: "已在別處設定：沒有可變更或還原的內容", uk: "уже налаштовано не тут: змінювати й скасовувати нічого").into()),
@@ -221,7 +240,7 @@ fn run(id: Id, on: bool, donors: &[u32]) -> Result<String, String> {
             let f = if id == Id::Calm { winrust_common::calm::auto_file() } else { winrust_common::mem::auto_file() }.ok_or("ProgramData?")?;
             if on {
                 fs::create_dir_all(f.parent().unwrap()).and_then(|_| fs::write(&f, "1")).map_err(|e| e.to_string())?;
-                Ok(t!("включено (работает, пока запущена панель)", "on (works while the bar runs)", ar: "يعمل (أثناء عمل الشريط)", ja: "オン (バーの実行中に動作)", pt: "ligado (funciona enquanto a barra estiver em execução)", zh: "开（仅在 topbar 运行时有效）", es: "activado (funciona mientras la barra esté en marcha)", de: "an (wirkt, solange die Leiste läuft)", fr: "activé (fonctionne tant que la barre est active)", tr: "açık (çubuk çalışırken etkili)", tw: "開啟（於 topbar 執行期間生效）", uk: "увімкнено (працює, поки запущена панель)").into())
+                Ok(t!("включено (работает, пока запущена панель)", "on (works while the bar runs)", ar: "يعمل (أثناء عمل الشريط)", ja: "オン (バーの実行中に動作)", pt: "ligado (funciona enquanto a barra estiver em execução)", zh: "已开启，任务栏退出后暂停", es: "activado (funciona mientras la barra esté en marcha)", de: "an (wirkt, solange die Leiste läuft)", fr: "activé (fonctionne tant que la barre est active)", tr: "açık (çubuk çalışırken etkili)", tw: "開啟（於 topbar 執行期間生效）", uk: "увімкнено (працює, поки запущена панель)").into())
             } else {
                 let _ = fs::remove_file(&f);
                 if id == Id::Calm {
