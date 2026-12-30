@@ -129,6 +129,15 @@ fn main() {
         return;
     }
     let desktop = winrust_common::launch::args().nth(1).as_deref() == Some("--desktop");
+    // A restricted launcher can leave the runas child without enabled admin rights.
+    // Only offer normal folder navigation, never relay a privileged file operation.
+    if !desktop && !bin && std::env::args_os().last().is_some_and(|a| a == "--dock-uac")
+        && winrust_common::launch::dock_admin_mode()
+        && unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() == 0 }
+    {
+        startup::restricted_folder();
+        return;
+    }
     if winrust_common::launch::dock_handoff() { return; }
     if !desktop && !bin && !winrust_common::launch::dock_admin_mode() && startup::forward_file_window() { return; }
     let _desktop_guard = if desktop {

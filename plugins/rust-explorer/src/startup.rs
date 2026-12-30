@@ -204,10 +204,23 @@ fn center_row(list: HWND, i: i32) {
     }
 }
 
+pub(super) fn restricted_folder() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_OKCANCEL, MB_ICONINFORMATION, IDOK};
+    let (dir, name) = start_target();
+    let title = w("WinRust Dock");
+    let mut hint = "当前应用以受限权限启动了文件管理器。要在已打开的管理员文件窗口中查看此目录，请点确定。如果还没有打开文件窗口，请先按 Win+E。";
+    loop {
+        let msg = w(&format!("{hint}\n\n{}", dir.display()));
+        if unsafe { MessageBoxW(std::ptr::null_mut(), msg.as_ptr(), title.as_ptr(), MB_OKCANCEL | MB_ICONINFORMATION) } != IDOK { return; }
+        if give_selection_to_open_window(&dir, name.as_deref()) { return; }
+        hint = "未找到可用的管理员文件窗口。请按 Win+E 打开后点确定重试，或点取消。";
+    }
+}
+
 fn elevated_window_owner(pid: u32) -> bool {
     use windows_sys::Win32::{
         Foundation::CloseHandle,
-        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+        Security::{GetTokenInformation, IsWellKnownSid, TOKEN_GROUPS, TOKEN_QUERY, TokenGroups, WinBuiltinAdministratorsSid},
         System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
     };
     unsafe {
@@ -217,12 +230,19 @@ fn elevated_window_owner(pid: u32) -> bool {
         let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
         CloseHandle(process);
         if opened == 0 { return false; }
-        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        // Inspect enabled group membership, not just the integrity level.
         let mut len = 0;
-        let ok = GetTokenInformation(token, TokenElevation, (&raw mut elevation).cast(),
-            std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut len);
+        GetTokenInformation(token, TokenGroups, std::ptr::null_mut(), 0, &mut len);
+        let mut buf = vec![0usize; (len as usize).div_ceil(std::mem::size_of::<usize>())];
+        let ok = GetTokenInformation(token, TokenGroups, buf.as_mut_ptr().cast(), len, &mut len);
         CloseHandle(token);
-        ok != 0 && elevation.TokenIsElevated != 0
+        if ok == 0 || buf.is_empty() { return false; }
+        let groups = &*buf.as_ptr().cast::<TOKEN_GROUPS>();
+        let entries = std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize);
+        const ENABLED: u32 = 4;
+        const DENY_ONLY: u32 = 16;
+        entries.iter().any(|g| g.Attributes & (ENABLED | DENY_ONLY) == ENABLED
+            && IsWellKnownSid(g.Sid, WinBuiltinAdministratorsSid) != 0)
     }
 }
 

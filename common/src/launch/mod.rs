@@ -311,13 +311,21 @@ pub fn dock_admin_mode()->bool{
 /// Request Windows consent for this installed component only. The original
 /// process exits on cancel. The packaged executables already declare requireAdministrator.
 pub fn dock_handoff()->bool{
-    if crate::proc::elevated() || !dock_admin_mode(){return false}
+    // High-integrity restricted tokens can carry Administrators as deny-only.
+    if elevated() || !dock_admin_mode(){return false}
     let Ok(p)=std::env::current_exe() else{return false};
     if p.parent().and_then(Path::parent)!=Some(Path::new(&program_files_dir())){return false}
-    if std::env::args_os().last().is_some_and(|a|a=="--dock-uac"){return false}
+    let wide=|s:&str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    if std::env::args_os().last().is_some_and(|a|a=="--dock-uac"){
+        // A restricted parent can leave even the runas child restricted. Never
+        // loop, or pass a limited window off as the installed administrator UI.
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING};
+        let msg = "启动来源限制了管理员权限。请从 WinRust 任务栏直接打开此程序。打开文件夹也可按 Win+E，然后粘贴路径。";
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(msg).as_ptr(), wide("WinRust Dock").as_ptr(), MB_ICONWARNING); }
+        return true;
+    }
     let mut params=args().skip(1).map(|a|paths::quoted_arg(&a)).collect::<Vec<_>>();
     params.push("--dock-uac".into());
-    let wide=|s:&str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     unsafe{
         use windows_sys::Win32::UI::{Shell::ShellExecuteW,WindowsAndMessaging::{MessageBoxW,SW_SHOWNORMAL,MB_ICONWARNING}};
         let rc=ShellExecuteW(std::ptr::null_mut(),wide("runas").as_ptr(),wide(&p.to_string_lossy()).as_ptr(),
