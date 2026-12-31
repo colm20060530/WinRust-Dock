@@ -41,8 +41,8 @@ def stamp(exe,tmp):
  name=exe.name
  code=f'''LANGUAGE 9,1
 1 VERSIONINFO
-FILEVERSION 1,0,11,0
-PRODUCTVERSION 1,0,11,0
+FILEVERSION 1,0,12,0
+PRODUCTVERSION 1,0,12,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -52,8 +52,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "WinRust Dock - {exe.stem}"
    VALUE "ProductName", "WinRust Dock"
-   VALUE "FileVersion", "1.0.11"
-   VALUE "ProductVersion", "1.0.11"
+   VALUE "FileVersion", "1.0.12"
+   VALUE "ProductVersion", "1.0.12"
    VALUE "OriginalFilename", "{name}"
    VALUE "LegalCopyright", "WinRust contributors - MIT OR Apache-2.0"
   END

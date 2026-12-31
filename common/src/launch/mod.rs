@@ -311,6 +311,16 @@ pub fn dock_admin_mode()->bool{
 /// Request Windows consent for this installed component only. The original
 /// process exits on cancel. The packaged executables already declare requireAdministrator.
 pub fn dock_handoff()->bool{
+    dock_handoff_inner(false)
+}
+
+/// A new folder must not be routed back to a limited single-instance window.
+/// Use the installed file manager even when invoked through its shell alias.
+pub fn dock_new_folder()->bool{
+    dock_handoff_inner(true)
+}
+
+fn dock_handoff_inner(folder:bool)->bool{
     // High-integrity restricted tokens can carry Administrators as deny-only.
     if elevated() || !dock_admin_mode(){return false}
     let Ok(p)=std::env::current_exe() else{return false};
@@ -325,6 +335,13 @@ pub fn dock_handoff()->bool{
         return true;
     }
     let mut params=args().skip(1).map(|a|paths::quoted_arg(&a)).collect::<Vec<_>>();
+    let p = if folder {
+        let canonical = Path::new(&program_files_dir()).join(r"rust-explorer\rust-explorer.exe");
+        if !args().skip(1).any(|a| a == "--new-window") {
+            params.push("--new-window".into());
+        }
+        if canonical.is_file() { canonical } else { p }
+    } else { p };
     params.push("--dock-uac".into());
     unsafe{
         use windows_sys::Win32::UI::{Shell::ShellExecuteW,WindowsAndMessaging::{MessageBoxW,SW_SHOWNORMAL,MB_ICONWARNING}};

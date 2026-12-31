@@ -137,7 +137,9 @@ fn main() {
     // If Windows still supplies a restricted token after runas, let the user
     // browse with their actual rights instead of looping or blocking on a dialog.
     let limited = restricted && std::env::args_os().last().is_some_and(|a| a == "--dock-uac");
-    if !limited && winrust_common::launch::dock_handoff() { return; }
+    if restricted {
+        if !limited && winrust_common::launch::dock_new_folder() { return; }
+    } else if winrust_common::launch::dock_handoff() { return; }
     if !desktop && !bin && !winrust_common::launch::dock_admin_mode() && startup::forward_file_window() { return; }
     let _desktop_guard = if desktop {
         match claim_desktop_instance() {

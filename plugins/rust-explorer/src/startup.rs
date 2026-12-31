@@ -136,12 +136,17 @@ pub(super) fn give_selection_to_open_window(dir: &std::path::Path, name: Option<
     let dir = if this_pc(&dir) || sh::is_portable(&dir) { dir } else { std::path::absolute(&dir).unwrap_or(dir) };
     let text = w(&format!("{}\0{}", dir.display(), name.unwrap_or_default()));
     unsafe {
-        let open = FindWindowW(w("RustExplorer").as_ptr(), ptr::null());
-        if open.is_null() { return false; }
+        let class = w("RustExplorer");
+        let admin = winrust_common::launch::dock_admin_mode();
+        let mut open = ptr::null_mut();
         let mut pid = 0;
-        GetWindowThreadProcessId(open, &mut pid);
-        // Do not route a new elevated folder to an older, normal-integrity instance.
-        if winrust_common::launch::dock_admin_mode() && !elevated_window_owner(pid) { return false; }
+        // The frontmost window may have been started under a restricted token.
+        loop {
+            open = FindWindowExW(ptr::null_mut(), open, class.as_ptr(), ptr::null());
+            if open.is_null() { return false; }
+            if GetWindowThreadProcessId(open, &mut pid) != 0
+                && (!admin || elevated_window_owner(pid)) { break; }
+        }
         AllowSetForegroundWindow(pid);
         let c = COPYDATASTRUCT { dwData: TAB_MAGIC, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
         let mut r = 0usize;
