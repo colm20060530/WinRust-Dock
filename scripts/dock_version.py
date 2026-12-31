@@ -1,4 +1,4 @@
-"""Stamp the private build after linking and before embedding its payload."""
+"""Stamp WinRust components and verify the final installer before signing."""
 from pathlib import Path
 import ctypes as c,struct,subprocess,sys,tempfile
 from ctypes import wintypes as w
@@ -80,5 +80,10 @@ END
   err=c.get_last_error();end(obj,True);raise c.WinError(err)
  if not end(obj,False):raise c.WinError(c.get_last_error())
 with tempfile.TemporaryDirectory(dir=Path.cwd().parent) as tmp:
- for arg in sys.argv[1:]:stamp(Path(arg),Path(tmp))
+ for arg in sys.argv[1:]:
+  exe=Path(arg)
+  stamp(exe,Path(tmp))
+  if exe.name.casefold() == "winrust.exe":
+   from verify_payload import verify
+   verify(exe.read_bytes(),Path(__file__).resolve().parents[1])
 

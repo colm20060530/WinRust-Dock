@@ -20,6 +20,8 @@ if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
 New-Item -ItemType Directory $dir | Out-Null
 $exe = Join-Path $dir 'WinRust.exe'
 Copy-Item "$root\target\release\plugin-launcher.exe" $exe -Force
+python "$PSScriptRoot/verify_payload.py" $exe
+if ($LASTEXITCODE) { throw 'Invalid installer payload' }
 $sha = { param($p) (Get-FileHash $p -Algorithm SHA256).Hash.ToLower() }
 # manifest names are the payload.txt names; the asset gets dots for spaces (GitHub would rename it that way anyway)
 $lines = @('winrust-manifest 1', "version $Version", "$(& $sha $exe) WinRust.exe")
