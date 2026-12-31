@@ -121,7 +121,10 @@ pub(super) unsafe fn on_found(wp: WPARAM) {
     let (list, at) = ST.with_borrow_mut(|st| (st.list, place(st, &f)));
     // the row shows the general icon (or the one from before a reload): most folders need no second drawing
     let shown = BEFORE.with_borrow(|m| m.get(&f.name).copied()).unwrap_or_else(|| type_icon(&f.name, f.is_dir));
-    if let Some(i) = at.filter(|_| shown != f.icon) { put(list, LVM_REDRAWITEMS, i, i as isize); }
+    if let Some(i) = at.filter(|_| shown != f.icon) {
+        if desk() { unsafe { InvalidateRect(list, std::ptr::null(), 0); } }
+        else { put(list, LVM_REDRAWITEMS, i, i as isize); }
+    }
 }
 
 /// The rows are about to be replaced: a reload of the same folder shows the icons it had until they are read again.

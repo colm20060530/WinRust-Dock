@@ -112,6 +112,12 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 }
                 0
             }
+            // Progman hosts wallpaper and icons, even when no icons are visible.
+            WM_SYSCOMMAND if desk() && wp & 0xfff0 == SC_MINIMIZE as usize => 0,
+            WM_SIZE if desk() && wp == SIZE_MINIMIZED as usize => {
+                ShowWindowAsync(h, SW_SHOWNOACTIVATE);
+                0
+            }
             WM_SIZE => {
                 let list = ST.with_borrow(|st| st.list);
                 let (cw, ch) = ((lp & 0xFFFF) as i32, ((lp >> 16) & 0xFFFF) as i32);

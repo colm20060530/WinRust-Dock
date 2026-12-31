@@ -19,28 +19,17 @@ unsafe fn refresh_layout(list: HWND, cw: i32, ch: i32) {
         let snap: Vec<(String, String, bool, bool, i32)> = st.rows.iter().map(|r| (r.name.clone(), shown_name(&r.name, true), r.dir, r.hdr, r.icon)).collect();
         Some((st.dir.clone(), snap))
     }) else { RERENDER.set(true); return; };
-    let mut resolved = false;
-    for (raw_name, _, is_dir, hdr, icon) in &mut rows_snap {
+    // Reuse the file list's bounded worker queue. Do not resolve every link
+    // synchronously before presenting the first frame of the desktop.
+    let owner = GetParent(list);
+    for (i, (raw_name, _, is_dir, hdr, icon)) in rows_snap.iter_mut().enumerate() {
         if *icon < 0 && !*hdr {
-            *icon = crate::icon_of(&dir.join(raw_name.as_str()), *is_dir);
-            resolved = true;
+            *icon = if crate::is_bin(&dir.join(raw_name.as_str())) {
+                crate::icon_of(&dir.join(raw_name.as_str()), *is_dir)
+            } else {
+                crate::rowicons::icon_soon(owner, &dir, i, raw_name, *is_dir)
+            };
         }
-    }
-    if resolved {
-        let drifted = ST.with(|c| match c.try_borrow_mut() {
-            Ok(mut st) if st.dir == dir => {
-                for (i, (raw_name, _, is_dir, _, icon)) in rows_snap.iter().enumerate() {
-                    if *icon >= 0 {
-                        if let Some(r) = st.rows.get_mut(i).filter(|r| r.name == *raw_name && r.dir == *is_dir && r.icon < 0) {
-                            r.icon = *icon;
-                        }
-                    }
-                }
-                st.rows.len() != rows_snap.len()
-            }
-            _ => true,
-        });
-        if drifted { RERENDER.set(true); }
     }
     let font_px = label_font_px();
     let icon_px = ui::sc(crate::desk_metrics::desktop_metrics(crate::desktop_scale()).0).max(1);

@@ -104,7 +104,13 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
     SEEN_CHANGE.set(seen);
     if !desk() { before_load(same); }
     ABSORB_POLLS.set(0);
-    if !desk() { unsafe { SetWindowTextW(h, w(&address_text(&dir)).as_ptr()) }; }
+    if !desk() {
+        let mut title = address_text(&dir);
+        if winrust_common::launch::dock_admin_mode() && unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() == 0 } {
+            title.push_str("  [权限受限]");
+        }
+        unsafe { SetWindowTextW(h, w(&title).as_ptr()) };
+    }
     // before the rows change: anything below may repaint the list, and a picture asked for then under the old
     // listing's number was dropped on arrival while its row stayed "asked", blank until Refresh
     if same && thumbs && !desk() && old_active == ST.with_borrow(|st| if grouped_icons { st.glist } else { st.main_list }) {

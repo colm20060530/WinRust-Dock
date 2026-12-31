@@ -204,17 +204,14 @@ fn center_row(list: HWND, i: i32) {
     }
 }
 
-pub(super) fn restricted_folder() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_OKCANCEL, MB_ICONINFORMATION, IDOK};
+/// Reuse normal folder navigation only. No file operation or command is forwarded.
+pub(super) fn restricted_folder() -> bool {
     let (dir, name) = start_target();
-    let title = w("WinRust Dock");
-    let mut hint = "当前应用以受限权限启动了文件管理器。要在已打开的管理员文件窗口中查看此目录，请点确定。如果还没有打开文件窗口，请先按 Win+E。";
-    loop {
-        let msg = w(&format!("{hint}\n\n{}", dir.display()));
-        if unsafe { MessageBoxW(std::ptr::null_mut(), msg.as_ptr(), title.as_ptr(), MB_OKCANCEL | MB_ICONINFORMATION) } != IDOK { return; }
-        if give_selection_to_open_window(&dir, name.as_deref()) { return; }
-        hint = "未找到可用的管理员文件窗口。请按 Win+E 打开后点确定重试，或点取消。";
+    if !matches!(dir.components().next(), Some(std::path::Component::Prefix(p))
+        if matches!(p.kind(), std::path::Prefix::Disk(_))) || !dir.is_absolute() || !dir.is_dir() {
+        return false;
     }
+    give_selection_to_open_window(&dir, name.as_deref())
 }
 
 fn elevated_window_owner(pid: u32) -> bool {

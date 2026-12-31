@@ -186,6 +186,8 @@ pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
 /// host process needs it to tell hosted apps apart, the same AppUserModelID — the rule the buttons group by
 /// (`grouping::same_app`). Read fresh rather than from the button's cached list, which is what can lag.
 unsafe fn same_app_window(fg: HWND, w: HWND) -> bool {
+    // The desktop and file windows share an executable, but never a task.
+    if winrust_common::desktop::is_desktop(fg) { return false; }
     grouping::same_app(&exe_of(fg), &win_meta(fg).0, &exe_of(w), &win_meta(w).0)
 }
 
